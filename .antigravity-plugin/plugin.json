@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "agents-library",
   "displayName": "Agents Library",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Orchestrator skills for defining, planning, building, verifying, reviewing, and shipping work, plus stack-agnostic coding subagents.",
   "suggestedPrompts": [
     "Define this request before we plan it.",
