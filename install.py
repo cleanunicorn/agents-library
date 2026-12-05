@@ -13,6 +13,7 @@ disk.
 """
 
 import argparse
+import contextlib
 import filecmp
 import json
 import os
@@ -482,6 +483,28 @@ def antigravity_installed(cwd: Path) -> bool:
                for entry in entries)
 
 
+ANTIGRAVITY_PLUGIN_ENTRIES = (".antigravity-plugin", "agents", "skills")
+
+
+@contextlib.contextmanager
+def stage_antigravity_plugin(repo: Path = REPO):
+    """Stage only the Antigravity plugin payload in a clean temp directory.
+
+    `agy plugin install <dir>` copies the entire directory and rejects any
+    symlink pointing outside it (such as a clone's `.venv/bin/python`).
+    """
+    with tempfile.TemporaryDirectory(prefix=f"{PLUGIN}-agy-") as tmp:
+        stage = Path(tmp) / PLUGIN
+        stage.mkdir()
+        for name in ANTIGRAVITY_PLUGIN_ENTRIES:
+            src = repo / name
+            if src.is_dir():
+                shutil.copytree(src, stage / name, symlinks=True)
+            elif src.exists():
+                shutil.copy2(src, stage / name)
+        yield stage
+
+
 def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> None:
     target = f"{host_key}/{PLUGIN}"
     cwd = project or Path.cwd()
@@ -491,6 +514,27 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
 
     # Installed plugins are refreshed rather than skipped: a plugin host keeps
     # serving its cached copy until told to update.
+    if host_key == "antigravity":
+        if project:
+            ledger.report("SKIPPED", target, "Antigravity CLI has no project scope; run without --project to install it")
+            return
+        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
+        if ledger.dry_run:
+            ledger.report(status, target)
+            return
+        try:
+            with stage_antigravity_plugin(REPO) as staged:
+                result = run(["agy", "plugin", "install", str(staged)], cwd)
+        except OSError as error:
+            ledger.report("FAILED", target, str(error))
+            return
+        if result.returncode != 0:
+            output = (result.stderr or result.stdout).strip()
+            ledger.report("FAILED", target, f"`agy plugin install {staged}` exited {result.returncode}: {output}")
+            return
+        ledger.report(status, target)
+        return
+
     if host_key == "claude":
         scope = "project" if project else "user"
         if claude_installed(cwd, scope):
@@ -501,7 +545,7 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["claude", "plugin", "install", PLUGIN, "--marketplace", MARKETPLACE_SOURCE,
                          "--scope", scope]]
-    elif host_key == "codex":
+    else:
         if project:
             ledger.report("SKIPPED", target, "Codex has no project scope; run without --project to install it")
             return
@@ -512,12 +556,6 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["codex", "plugin", "marketplace", "add", MARKETPLACE_SOURCE],
                         ["codex", "plugin", "add", f"{PLUGIN}@{PLUGIN}"]]
-    else:
-        if project:
-            ledger.report("SKIPPED", target, "Antigravity CLI has no project scope; run without --project to install it")
-            return
-        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
-        commands = [["agy", "plugin", "install", str(REPO)]]
 
     if ledger.dry_run:
         ledger.report(status, target)
