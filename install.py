@@ -2,12 +2,14 @@
 """Install the library into every agent host on this machine.
 
 Run it from a clone: `./install.py`. It shows two checklists — the hosts it
-found (Claude Code, Codex, opencode, Kilo Code) and the agents and skills —
-with everything checked by default. Your host choices and unchecked items
-are saved, so the next run starts from your last choice. Run `./install.py --help` for the flags.
+found (Claude Code, Codex, Antigravity, opencode, Kilo Code) and the agents and
+skills — with everything checked by default. Your host choices and unchecked
+items are saved, so the next run starts from your last choice. Run
+`./install.py --help` for the flags.
 
-Claude Code and Codex install the whole plugin through their own CLIs; the
-item checklist applies to opencode and Kilo, which load files from disk.
+Claude Code, Codex, and Antigravity install the whole plugin through their own
+CLIs; the item checklist applies to opencode and Kilo, which load files from
+disk.
 """
 
 import argparse
@@ -71,6 +73,7 @@ class Host:
 HOSTS: Dict[str, Host] = {
     "claude": Host("Claude Code", "claude", "plugin"),
     "codex": Host("Codex", "codex", "plugin"),
+    "antigravity": Host("Antigravity", "agy", "plugin"),
     "opencode": Host("opencode", "opencode", "files", mirror=".opencode"),
     "kilo": Host("Kilo Code", "kilo", "files", mirror=".kilo"),
 }
@@ -252,7 +255,7 @@ def host_rows(selection: Selection, project: Optional[Path]) -> List[Row]:
         note = "found" if found else "not found on PATH"
         if host.kind == "plugin":
             note += " · whole plugin via its CLI"
-        if project and key == "codex":
+        if project and key in ("codex", "antigravity"):
             note += " · no project scope, skipped"
         rows.append(Row(key, host.label, selection.hosts.get(key, found), note))
     return rows
@@ -467,6 +470,18 @@ def codex_installed(cwd: Path) -> bool:
                for entry in installed)
 
 
+def antigravity_installed(cwd: Path) -> bool:
+    listing = run(["agy", "plugin", "list", "--json"], cwd)
+    try:
+        entries = json.loads(listing.stdout) if listing.returncode == 0 else []
+    except ValueError:
+        return False
+    if not isinstance(entries, list):
+        return False
+    return any(isinstance(entry, dict) and entry.get("name") == PLUGIN
+               for entry in entries)
+
+
 def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> None:
     target = f"{host_key}/{PLUGIN}"
     cwd = project or Path.cwd()
@@ -486,7 +501,7 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["claude", "plugin", "install", PLUGIN, "--marketplace", MARKETPLACE_SOURCE,
                          "--scope", scope]]
-    else:
+    elif host_key == "codex":
         if project:
             ledger.report("SKIPPED", target, "Codex has no project scope; run without --project to install it")
             return
@@ -497,6 +512,12 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["codex", "plugin", "marketplace", "add", MARKETPLACE_SOURCE],
                         ["codex", "plugin", "add", f"{PLUGIN}@{PLUGIN}"]]
+    else:
+        if project:
+            ledger.report("SKIPPED", target, "Antigravity CLI has no project scope; run without --project to install it")
+            return
+        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
+        commands = [["agy", "plugin", "install", str(REPO)]]
 
     if ledger.dry_run:
         ledger.report(status, target)
@@ -578,7 +599,7 @@ def main(argv: List[str]) -> int:
         save_selection(path, chosen)
         print(f"install: selection saved to {path}", file=sys.stderr)
     if chosen.excluded and any(HOSTS[key].kind == "plugin" for key in hosts):
-        print("install: Claude Code and Codex install the whole plugin; unchecked items "
+        print("install: Claude Code, Codex, and Antigravity install the whole plugin; unchecked items "
               "apply to opencode and Kilo only", file=sys.stderr)
 
     method = args.method or ("copy" if project else "symlink")

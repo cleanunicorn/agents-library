@@ -15,11 +15,11 @@ echo "Checking for unused Python imports..."
 python3 scripts/check-unused-imports.py
 
 echo "Checking plugin JSON syntax..."
-for manifest in .claude-plugin/*.json .codex-plugin/*.json .agents/plugins/*.json; do
+for manifest in .claude-plugin/*.json .codex-plugin/*.json .antigravity-plugin/*.json .agents/plugins/*.json; do
   python3 -m json.tool "$manifest" >/dev/null
 done
 
-echo "Checking Claude/Codex plugin layout..."
+echo "Checking Claude/Codex/Antigravity plugin layout..."
 python3 scripts/test-plugin-layout.py
 
 echo "Checking release retries against temporary remotes..."

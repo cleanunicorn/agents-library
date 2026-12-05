@@ -73,7 +73,7 @@ class PluginLayoutTests(unittest.TestCase):
         return entry
 
     def test_shared_plugin_identity(self):
-        for platform in ("claude", "codex"):
+        for platform in ("claude", "codex", "antigravity"):
             with self.subTest(platform=platform):
                 manifest = self.manifest(f".{platform}-plugin/plugin.json")
                 self.assertEqual(manifest["name"], PLUGIN_NAME)
@@ -100,13 +100,28 @@ class PluginLayoutTests(unittest.TestCase):
                     self.local_directory(path, component)
 
     def test_release_version_ownership(self):
-        # Release automation splits the Codex version into three integers;
-        # Claude intentionally follows commit SHAs instead of a second version.
+        # Release automation splits the Codex version into three integers and
+        # keeps Antigravity's manifest on the same version; Claude intentionally
+        # follows commit SHAs instead of a second version.
         claude = self.manifest(".claude-plugin/plugin.json")
         self.assertNotIn("version", claude)
         codex = self.manifest(".codex-plugin/plugin.json")
         self.nonempty_string(codex["version"])
         self.assertRegex(codex["version"], r"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
+        antigravity = self.manifest(".antigravity-plugin/plugin.json")
+        self.assertEqual(antigravity["version"], codex["version"])
+
+    def test_antigravity_manifest(self):
+        manifest = self.manifest(".antigravity-plugin/plugin.json")
+        self.assertEqual(manifest["$schema"], "https://antigravity.google/schemas/v1/plugin.json")
+        for field in ("displayName", "license", "homepage", "repository"):
+            with self.subTest(field=field):
+                self.nonempty_string(manifest[field])
+        prompts = manifest["suggestedPrompts"]
+        self.assertIsInstance(prompts, list)
+        self.assertTrue(1 <= len(prompts) <= 3)
+        for prompt in prompts:
+            self.nonempty_string(prompt)
 
     def test_codex_skill_discovery(self):
         codex = self.manifest(".codex-plugin/plugin.json")
@@ -325,7 +340,8 @@ class PluginLayoutTests(unittest.TestCase):
                 found = re.search(removed, text)
                 self.assertIsNone(found, f"a removed layer is back — found {found and found.group(0)!r}")
         # The manifests describe the manager to users who never open SKILL.md.
-        for path in (ROOT / ".codex-plugin/plugin.json", *sorted((ROOT / ".claude-plugin").glob("*.json"))):
+        for path in (ROOT / ".codex-plugin/plugin.json", ROOT / ".antigravity-plugin/plugin.json",
+                     *sorted((ROOT / ".claude-plugin").glob("*.json"))):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 found = re.search(r"(?i)final review|super.?manager|simplify pass", path.read_text(encoding="utf-8"))
                 self.assertIsNone(found, f"a manifest still sells a removed stage — found {found and found.group(0)!r}")
