@@ -441,7 +441,35 @@ class PluginHostTests(Sandbox):
                       "--scope user", self.calls())
         self.assertIn("codex plugin marketplace add cleanunicorn/agents-library", self.calls())
         self.assertIn("codex plugin add agents-library@agents-library", self.calls())
-        self.assertIn(f"agy plugin install {REPO}", self.calls())
+        agy_installs = [call for call in self.calls() if call.startswith("agy plugin install ")]
+        self.assertEqual(len(agy_installs), 1)
+        staged = Path(agy_installs[0].removeprefix("agy plugin install "))
+        self.assertEqual(staged.name, "agents-library")
+        self.assertNotEqual(staged, REPO)
+        self.assertFalse(staged.exists())
+
+    def test_antigravity_stages_only_plugin_payload_and_cleans_up(self):
+        stub = self.stubs / "agy"
+        stub.write_text(
+            '#!/bin/sh\n'
+            'echo "agy $*" >> "$STUB_DIR/calls.log"\n'
+            'case "$*" in\n'
+            '  "plugin list"*) echo "[]"; exit 0 ;;\n'
+            '  "plugin install "*)\n'
+            '    ls -A "$3" > "$STUB_DIR/agy-staged.txt"\n'
+            '    echo "$3" > "$STUB_DIR/agy-staged-path.txt"\n'
+            '    exit 0 ;;\n'
+            'esac\n'
+        )
+        stub.chmod(0o755)
+        code, out, stderr = self.run_installer("--yes", "--hosts", "antigravity")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(out, ["INSTALLED antigravity/agents-library"])
+        entries = sorted((self.stubs / "agy-staged.txt").read_text().splitlines())
+        self.assertEqual(entries, [".antigravity-plugin", "agents", "skills"])
+        staged = Path((self.stubs / "agy-staged-path.txt").read_text().strip())
+        self.assertFalse(staged.exists())
+        self.assertFalse(staged.parent.exists())
 
     def test_claude_install_prefers_https_so_no_ssh_key_is_needed(self):
         self.run_installer("--yes", "--hosts", "claude,codex")
@@ -475,7 +503,8 @@ class PluginHostTests(Sandbox):
         self.assertIn("claude plugin marketplace update agents-library", calls)
         self.assertIn("claude plugin update agents-library@agents-library --scope user", calls)
         self.assertIn("codex plugin marketplace upgrade agents-library", calls)
-        self.assertIn(f"agy plugin install {REPO}", calls)
+        self.assertTrue(any(call.startswith("agy plugin install ") and call.endswith("/agents-library")
+                            for call in calls), calls)
         self.assertFalse(any(call.startswith(("claude ", "codex ")) and ("install" in call or " add " in call)
                              for call in calls))
 
