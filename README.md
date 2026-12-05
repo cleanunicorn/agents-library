@@ -37,7 +37,7 @@ cd agents-library
 Press enter to accept the defaults, restart your agent, then type `/define`
 (in Claude Code, `/agents-library:define`; Claude Code prefixes a plugin's skills
 with its name, and this README uses the short names).
-Claude Code or Codex without a clone, other hosts, flags, and project scope are
+Claude Code, Codex, or Antigravity without a clone, other hosts, flags, and project scope are
 in [Install in detail](#install-in-detail).
 
 ## Choose a skill
@@ -191,11 +191,11 @@ cd agents-library
 ./install.py
 ```
 
-1. **Hosts**: Claude Code, Codex, opencode, and Kilo Code. Hosts whose CLI
-   is on your `PATH` start checked.
+1. **Hosts**: Claude Code, Codex, Antigravity, opencode, and Kilo Code. Hosts
+   whose CLI is on your `PATH` start checked.
 2. **Agents and skills**: the eight agents and ten skills. Uncheck any you
    don't want. This screen appears only when opencode or Kilo is checked,
-   because Claude Code and Codex install the plugin as a whole.
+   because Claude Code, Codex, and Antigravity install the plugin as a whole.
 
 Arrows or `j`/`k` move, space toggles, `a` toggles all, enter confirms, and
 `q` or Esc cancels without changing anything.
@@ -211,10 +211,12 @@ reported as `KEPT`.
 | --- | --- | --- |
 | Claude Code | `claude plugin install agents-library --marketplace cleanunicorn/agents-library`, which registers the marketplace and installs the plugin in one command | No: whole plugin |
 | Codex | `codex plugin marketplace add cleanunicorn/agents-library`, then `codex plugin add agents-library@agents-library` | No: whole plugin |
+| Antigravity | `agy plugin install <clone-path>`, which installs (or replaces) the plugin in `~/.gemini/config/plugins/agents-library` | No: whole plugin |
 | opencode | Symlinks into `~/.config/opencode/{agents,skills}/` | Yes |
 | Kilo Code | Symlinks into `~/.config/kilo/{agents,skills}/` | Yes |
 
-**Restart the host afterwards** (a new Claude Code session, a new Codex thread).
+**Restart the host afterwards** (a new Claude Code session, a new Codex thread,
+or a new Antigravity session).
 Until you do, the skills do not appear, even though the install reported
 success. **You are done when `/define` shows up in the slash-command list** (in Claude
 Code as `/agents-library:define`).
@@ -244,9 +246,9 @@ change the selection and are saved the same way:
 ```
 
 **Into one project**, run the installer from that project. Files are copied
-instead of symlinked, Claude Code installs at project scope, Codex is
-`SKIPPED` because it has no project scope, and the selection is saved in that
-project's `.agents-library.json`:
+instead of symlinked, Claude Code installs at project scope, Codex and
+Antigravity are `SKIPPED` because their CLIs have no project scope, and the
+selection is saved in that project's `.agents-library.json`:
 
 ```sh
 cd /path/to/your/project
@@ -260,11 +262,12 @@ which Windows' Python lacks, so pass `--yes` there.
 
 Something failed? See [Troubleshooting](#troubleshooting).
 
-### Install without cloning (Claude Code, Codex)
+### Install without cloning (Claude Code, Codex, Antigravity)
 
-The plugin hosts don't need the clone. Each host takes two steps, registering
-the marketplace and then installing the plugin from it. Registering the
-marketplace does not install the plugin.
+The plugin hosts don't need the clone. Claude Code and Codex each take two
+steps — registering the marketplace and then installing the plugin from it
+(registering the marketplace alone does not install the plugin). Antigravity
+installs directly from the repository URL in one command.
 
 **No GitHub SSH key?** Claude Code 2.1.286 fetches this plugin over SSH by
 default, so without a key the install stops with `Permission denied
@@ -314,10 +317,19 @@ These are the commands the installer runs.
 
 Codex's in-thread plugin UI takes this repository's URL,
 `https://github.com/cleanunicorn/agents-library`, in place of the first command.
-Check installation with `claude plugin list --json` in Claude Code and
-`codex plugin list -m agents-library --json` in Codex. The manifests are
-[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json) and
-[`.codex-plugin/plugin.json`](.codex-plugin/plugin.json).
+In Antigravity, one command installs directly from GitHub:
+
+```sh
+agy plugin install https://github.com/cleanunicorn/agents-library
+```
+
+Check installation with `claude plugin list --json` in Claude Code,
+`codex plugin list -m agents-library --json` in Codex, and
+`agy plugin list --json` in Antigravity. The manifests are
+[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json),
+[`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json),
+[`.codex-plugin/plugin.json`](.codex-plugin/plugin.json), and
+[`.antigravity-plugin/plugin.json`](.antigravity-plugin/plugin.json).
 
 ### Work inside the clone (opencode, Kilo Code)
 
@@ -342,21 +354,22 @@ git pull
   `CONFLICT` until refreshed. Inspect customizations, then rerun with
   `--force`, for example `/path/to/agents-library/install.py --project --yes --force`
   from the project.
-- **Claude Code and Codex**: the installer updates an installed plugin
-  itself and reports `UPDATED` (`claude plugin marketplace update` then
-  `claude plugin update`; `codex plugin marketplace upgrade`). Restart Claude
-  Code, or start a new Codex thread, to load it. To update without the
-  installer, run `claude plugin update agents-library@agents-library`
-  (add `--scope project` from a project directory) or
-  `codex plugin marketplace upgrade agents-library`.
+- **Claude Code, Codex, and Antigravity**: the installer updates an installed
+  plugin itself and reports `UPDATED` (`claude plugin marketplace update` then
+  `claude plugin update`; `codex plugin marketplace upgrade`; `agy plugin install`
+  from the pulled clone). Restart Claude Code, start a new Codex thread, or
+  start a new Antigravity session to load it. To update without the installer,
+  run `claude plugin update agents-library@agents-library` (add `--scope project`
+  from a project directory), `codex plugin marketplace upgrade agents-library`,
+  or `agy plugin install https://github.com/cleanunicorn/agents-library`.
 
 Something failed? See [Troubleshooting](#troubleshooting).
 
 ## Troubleshooting
 
 Find your host: [Claude Code](#troubleshooting-claude-code),
-[Codex](#troubleshooting-codex), [opencode](#troubleshooting-opencode),
-[Kilo Code](#troubleshooting-kilo-code).
+[Codex](#troubleshooting-codex), [Antigravity](#troubleshooting-antigravity),
+[opencode](#troubleshooting-opencode), [Kilo Code](#troubleshooting-kilo-code).
 
 ### Git access: HTTPS, SSH, and prerequisites
 
@@ -414,7 +427,7 @@ before anything is installed or saved. When a run prints both `CONFLICT` and
 `claude plugin marketplace list` and `claude plugin list --json`. Marketplace
 registration and plugin installation are
 [separate steps](https://code.claude.com/docs/en/plugin-marketplaces): run the
-two commands in [Install without cloning](#install-without-cloning-claude-code-codex).
+two commands in [Install without cloning](#install-without-cloning-claude-code-codex-antigravity).
 
 **Install/update: `Permission denied (publickey)`.** The failing clone uses
 SSH, even if marketplace registration succeeded. For this public repository,
@@ -462,6 +475,22 @@ or refreshing a marketplace alone is not proof of installation. These CLI
 commands were checked with Codex 0.159.2; see the
 [official marketplace guidance](https://developers.openai.com/plugins/build/plugins).
 For Git errors, use [Git access](#git-access-https-ssh-and-prerequisites).
+
+### Troubleshooting Antigravity
+
+**Install: plugin or components not discovered.** Run `agy plugin list --json`
+and confirm `agents-library` is listed as `"enabled": true` with 10 skills and
+8 agents, then start a new Antigravity session. If it is disabled, run
+`agy plugin enable agents-library`. If `agy` is missing from `PATH`, install
+the Antigravity CLI or place the repository at
+`~/.gemini/config/plugins/agents-library/` (global) or
+`.agents/plugins/agents-library/` (workspace).
+
+**Update: skills still absent or old.** Pull the clone and rerun
+`./install.py --yes`, or run
+`agy plugin install https://github.com/cleanunicorn/agents-library` (reinstalling
+replaces the existing copy in `~/.gemini/config/plugins/agents-library`). Start
+a new session to load the updated skills and agents.
 
 ### Troubleshooting opencode
 
@@ -572,12 +601,13 @@ Run the repository's local validation before opening a PR:
 bash scripts/check.sh
 ```
 
-The same command covers all four supported hosts:
+The same command covers all five supported hosts:
 
 | Host | Local coverage |
 | --- | --- |
 | Claude Code | Plugin/marketplace identity, GitHub source, agent and skill discovery paths, and the intentionally versionless manifest. |
 | Codex | Plugin/marketplace identity, local source path, release version, interface metadata, availability policy, and skill discovery. |
+| Antigravity | Plugin identity, schema, release version synced with Codex, starter prompts, and installer tests. |
 | opencode | Agent/skill symlink targets, stale or missing definitions, and installer tests. |
 | Kilo Code | Agent/skill symlink targets, stale or missing definitions, and installer tests (shared with every host via `install.py`, tested by `scripts/test-install.py` against stub host CLIs). |
 
@@ -611,17 +641,19 @@ These are repository packaging checks, not complete host schema validation or
 behavioral evals in Claude/Codex. The frontmatter checks cover the library's
 existing unquoted keys/names and block descriptions (`description: >-`), not
 arbitrary YAML. Required fields must appear exactly once.
-When Claude Code is installed, its manifest checks can also be run explicitly:
+When Claude Code or Antigravity is installed, their manifest checks can also be run explicitly:
 
 ```sh
 claude plugin validate .claude-plugin/plugin.json
 claude plugin validate .claude-plugin/marketplace.json
+agy plugin validate --strict .
 ```
 
-The missing-version warning for Claude is intentional; Codex owns the release
-version. `claude plugin validate .` selects the marketplace in this repository,
+The missing-version warning for Claude is intentional; Codex and Antigravity
+share the release version (kept in sync by `scripts/release-version.sh`).
+`claude plugin validate .` selects the marketplace in this repository,
 so it must not be treated as validation of every skill and agent. The local gate
-does not require either CLI or depend on their user-specific plugin caches.
+does not require any of these CLIs or depend on their user-specific plugin caches.
 
 ### Figures
 
@@ -662,7 +694,8 @@ title drives the version bump:
 | `fix: …`, `perf: …`, `refactor: …` | patch |
 | anything else (`chore:`, `docs:`, free-form, `[skip release]`) | none |
 
-The workflow bumps the version in `.codex-plugin/plugin.json`, commits
+The workflow bumps the version in `.codex-plugin/plugin.json` and
+`.antigravity-plugin/plugin.json`, commits
 `release: vX.Y.Z` to main, tags it, and creates the GitHub release with
 generated notes. `scripts/release-version.sh` records the triggering merge SHA
 in the release commit; retries reuse that version, including after later

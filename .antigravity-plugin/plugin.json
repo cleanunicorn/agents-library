@@ -1,0 +1,30 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agents-library",
+  "displayName": "Agents Library",
+  "version": "3.0.0",
+  "description": "Orchestrator skills for defining, planning, building, verifying, reviewing, and shipping work, plus stack-agnostic coding subagents.",
+  "suggestedPrompts": [
+    "Define this request before we plan it.",
+    "Plan a feature before we build it.",
+    "Ship this branch as a pull request."
+  ],
+  "author": {
+    "name": "Daniel Luca",
+    "email": "lucadanielcostin@gmail.com",
+    "url": "https://github.com/cleanunicorn"
+  },
+  "homepage": "https://github.com/cleanunicorn/agents-library",
+  "repository": "https://github.com/cleanunicorn/agents-library",
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "build",
+    "code-review",
+    "define",
+    "feature-planning",
+    "ship",
+    "skills",
+    "verify"
+  ]
+}

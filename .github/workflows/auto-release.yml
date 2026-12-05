@@ -9,8 +9,8 @@ name: Auto release
 #   anything else (chore:, docs:, ci:, free-form, "[skip release]") → no release
 #
 # The version bump lands as a commit on main (updating the version in
-# .codex-plugin/plugin.json — the only versioned manifest; the Claude plugin is
-# versioned by commit SHA on purpose) plus a `v<version>` tag, and the GitHub
+# .codex-plugin/plugin.json and .antigravity-plugin/plugin.json; the Claude
+# plugin is versioned by commit SHA on purpose) plus a `v<version>` tag, and the GitHub
 # release is created right here with generated notes. Those release notes ARE
 # this repo's changelog — there is nothing to build for a markdown-only plugin,
 # so no separate build workflow is dispatched.

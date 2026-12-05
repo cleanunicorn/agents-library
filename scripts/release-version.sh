@@ -35,9 +35,9 @@ import json
 import sys
 from pathlib import Path
 
-path = Path('.codex-plugin/plugin.json')
-manifest = json.loads(path.read_text())
-major, minor, patch = map(int, manifest['version'].split('.'))
+paths = [Path('.codex-plugin/plugin.json'), Path('.antigravity-plugin/plugin.json')]
+codex = json.loads(paths[0].read_text())
+major, minor, patch = map(int, codex['version'].split('.'))
 bump = sys.argv[1]
 if bump == 'major':
     major, minor, patch = major + 1, 0, 0
@@ -45,12 +45,15 @@ elif bump == 'minor':
     minor, patch = minor + 1, 0
 else:
     patch += 1
-manifest['version'] = f'{major}.{minor}.{patch}'
-path.write_text(json.dumps(manifest, indent=2) + '\n')
-print(manifest['version'])
+new_version = f'{major}.{minor}.{patch}'
+for path in paths:
+    manifest = json.loads(path.read_text())
+    manifest['version'] = new_version
+    path.write_text(json.dumps(manifest, indent=2) + '\n')
+print(new_version)
 PY
   )
-  git add .codex-plugin/plugin.json
+  git add .codex-plugin/plugin.json .antigravity-plugin/plugin.json
   git commit -m "release: v$version" -m "Release-Merge: $merge_sha" >&2
   git tag -a "v$version" -m "release: v$version"
   if git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version" >&2; then

@@ -2,7 +2,7 @@
 """Exercise install.py against a sandboxed HOME with stub host CLIs on PATH.
 
 No real host CLI, network, or user config is touched: HOME and
-XDG_CONFIG_HOME point into a temp dir, and `claude`/`codex`/`opencode`/`kilo`
+XDG_CONFIG_HOME point into a temp dir, and `claude`/`codex`/`agy`/`opencode`/`kilo`
 are shell stubs that log their arguments.
 """
 
@@ -56,11 +56,11 @@ class Sandbox(unittest.TestCase):
         self.stubs = self.root / "stubs"
         for directory in (self.home, self.project, self.stubs):
             directory.mkdir()
-        for name in installer.HOSTS:
-            self.add_stub(name)
+        for host in installer.HOSTS.values():
+            self.add_stub(host.binary)
 
     def add_stub(self, name):
-        empty = "[]" if name == "claude" else '{"installed": []}'
+        empty = "[]" if name in ("claude", "agy") else '{"installed": []}'
         stub = self.stubs / name
         stub.write_text(STUB.format(name=name, empty=empty))
         stub.chmod(0o755)
@@ -173,7 +173,8 @@ class FileHostTests(Sandbox):
         self.assertTrue(out[0].startswith("selection: "))
         hosts = [line.split() for line in out if line.startswith("host ")]
         self.assertEqual([(row[1], row[2]) for row in hosts],
-                         [("claude", "off"), ("codex", "off"), ("opencode", "on"), ("kilo", "off")])
+                         [("claude", "off"), ("codex", "off"), ("antigravity", "off"),
+                          ("opencode", "on"), ("kilo", "off")])
         self.assertIn("not found", [line for line in out if line.startswith("host  kilo")][0])
         items = {line.split()[1]: line.split()[2] for line in out[1:] if not line.startswith("host ")}
         self.assertEqual(sorted(items), sorted(AGENTS + SKILLS))
@@ -325,6 +326,7 @@ class HostSelectionTests(Sandbox):
     def test_default_hosts_are_the_ones_on_path(self):
         (self.stubs / "kilo").unlink()
         (self.stubs / "codex").unlink()
+        (self.stubs / "agy").unlink()
         code, out, _ = self.run_installer("--yes")
         self.assertEqual(code, 0)
         hosts = {line.split()[1].split("/")[0] for line in out}
@@ -335,7 +337,8 @@ class HostSelectionTests(Sandbox):
         code, out, _ = self.run_installer("--yes")
         self.assertEqual({line.split()[1].split("/")[0] for line in out}, {"kilo"})
         self.assertEqual(self.saved()["hosts"],
-                         {"claude": False, "codex": False, "opencode": False, "kilo": True})
+                         {"claude": False, "codex": False, "antigravity": False,
+                          "opencode": False, "kilo": True})
 
     def test_unknown_names_are_usage_errors(self):
         for args in (["--hosts", "vim"], ["--skip", "nope"], ["--only", "../etc"]):
@@ -430,13 +433,15 @@ class TerminalTests(Sandbox):
 
 class PluginHostTests(Sandbox):
     def test_plugins_install_through_their_cli(self):
-        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex")
+        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex,antigravity")
         self.assertEqual(code, 0)
-        self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library"])
+        self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library",
+                               "INSTALLED antigravity/agents-library"])
         self.assertIn("claude plugin install agents-library --marketplace cleanunicorn/agents-library "
                       "--scope user", self.calls())
         self.assertIn("codex plugin marketplace add cleanunicorn/agents-library", self.calls())
         self.assertIn("codex plugin add agents-library@agents-library", self.calls())
+        self.assertIn(f"agy plugin install {REPO}", self.calls())
 
     def test_claude_install_prefers_https_so_no_ssh_key_is_needed(self):
         self.run_installer("--yes", "--hosts", "claude,codex")
@@ -449,7 +454,7 @@ class PluginHostTests(Sandbox):
             self.assertEqual(installer.claude_env()["CLAUDE_CODE_PLUGIN_PREFER_HTTPS"], "0")
 
     def test_each_plugin_command_is_announced_before_it_runs(self):
-        code, _, stderr = self.run_installer("--yes", "--hosts", "claude,codex")
+        code, _, stderr = self.run_installer("--yes", "--hosts", "claude,codex,antigravity")
         self.assertEqual(code, 0)
         announced = [line.removeprefix("install: running ") for line in stderr.splitlines()
                      if line.startswith("install: running ")]
@@ -460,14 +465,19 @@ class PluginHostTests(Sandbox):
             '[{"id": "agents-library@agents-library", "scope": "user"}]')
         (self.stubs / "codex-list.json").write_text(
             '{"installed": [{"pluginId": "agents-library@agents-library"}]}')
-        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex")
+        (self.stubs / "agy-list.json").write_text(
+            '[{"name": "agents-library"}]')
+        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex,antigravity")
         self.assertEqual(code, 0)
-        self.assertEqual(out, ["UPDATED claude/agents-library", "UPDATED codex/agents-library"])
+        self.assertEqual(out, ["UPDATED claude/agents-library", "UPDATED codex/agents-library",
+                               "UPDATED antigravity/agents-library"])
         calls = self.calls()
         self.assertIn("claude plugin marketplace update agents-library", calls)
         self.assertIn("claude plugin update agents-library@agents-library --scope user", calls)
         self.assertIn("codex plugin marketplace upgrade agents-library", calls)
-        self.assertFalse(any("install" in call or " add " in call for call in calls))
+        self.assertIn(f"agy plugin install {REPO}", calls)
+        self.assertFalse(any(call.startswith(("claude ", "codex ")) and ("install" in call or " add " in call)
+                             for call in calls))
 
     def test_failed_plugin_update_is_reported(self):
         (self.stubs / "claude-list.json").write_text(
@@ -486,17 +496,21 @@ class PluginHostTests(Sandbox):
         self.assertEqual([call for call in self.calls() if "plugin list" not in call], [])
 
     def test_unexpected_plugin_listings_mean_not_installed(self):
-        for claude, codex in (("{}", "[]"), ("[1]", '{"installed": [1]}'), ("[]", '{"installed": {}}')):
+        for claude, codex, agy in (("{}", "[]", "{}"), ("[1]", '{"installed": [1]}', "[1]"),
+                                   ("[]", '{"installed": {}}', "null")):
             (self.stubs / "claude-list.json").write_text(claude)
             (self.stubs / "codex-list.json").write_text(codex)
-            code, out, stderr = self.run_installer("--yes", "--hosts", "claude,codex")
-            self.assertEqual(code, 0, (claude, codex, stderr))
-            self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library"])
+            (self.stubs / "agy-list.json").write_text(agy)
+            code, out, stderr = self.run_installer("--yes", "--hosts", "claude,codex,antigravity")
+            self.assertEqual(code, 0, (claude, codex, agy, stderr))
+            self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library",
+                                   "INSTALLED antigravity/agents-library"])
 
     def test_dry_run_runs_no_plugin_command(self):
-        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex", "--dry-run")
+        code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex,antigravity", "--dry-run")
         self.assertEqual(code, 0)
-        self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library"])
+        self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library",
+                               "INSTALLED antigravity/agents-library"])
         self.assertEqual([call for call in self.calls() if "plugin list" not in call], [])
         self.assertFalse((self.home / ".config" / "agents-library").exists())
 
@@ -509,9 +523,11 @@ class PluginHostTests(Sandbox):
 
     def test_failed_plugin_install_is_reported(self):
         (self.stubs / "claude-exit-install").write_text("1")
-        code, out, stderr = self.run_installer("--yes", "--hosts", "claude,opencode", "--only", "architect")
+        (self.stubs / "agy-exit-install").write_text("1")
+        code, out, stderr = self.run_installer("--yes", "--hosts", "claude,antigravity,opencode", "--only", "architect")
         self.assertEqual(code, 3)
-        self.assertEqual(out, ["FAILED claude/agents-library", "LINKED opencode/architect"])
+        self.assertEqual(out, ["FAILED claude/agents-library", "FAILED antigravity/agents-library",
+                               "LINKED opencode/architect"])
         self.assertIn("exited 1", stderr)
 
     def test_saved_plugin_host_missing_from_path_is_failed(self):
@@ -532,11 +548,13 @@ class PluginHostTests(Sandbox):
 
 class ProjectTests(Sandbox):
     def test_project_copies_and_saves_in_the_project(self):
-        code, out, stderr = self.run_installer("--yes", "--project", "--hosts", "claude,codex,opencode",
+        code, out, stderr = self.run_installer("--yes", "--project",
+                                               "--hosts", "claude,codex,antigravity,opencode",
                                                "--skip", "manager")
         self.assertEqual(code, 0)
         self.assertIn("COPIED opencode/architect", out)
         self.assertIn("SKIPPED codex/agents-library", out)
+        self.assertIn("SKIPPED antigravity/agents-library", out)
         self.assertIn("INSTALLED claude/agents-library", out)
         self.assertIn("--scope project", " ".join(self.calls()))
         copied = self.project / ".opencode" / "skills" / "review"
@@ -649,17 +667,20 @@ class InteractiveTests(unittest.TestCase):
         saved = installer.Selection({"claude": False, "kilo": True}, [])
         rows = {row.key: row for row in installer.host_rows(saved, None)}
         self.assertEqual({key: row.checked for key, row in rows.items()},
-                         {"claude": False, "codex": False, "opencode": True, "kilo": True})
+                         {"claude": False, "codex": False, "antigravity": False,
+                          "opencode": True, "kilo": True})
         self.assertEqual(rows["claude"].note, "found · whole plugin via its CLI")
         self.assertEqual(rows["kilo"].note, "not found on PATH")
         project_rows = {row.key: row for row in installer.host_rows(saved, Path("/project"))}
         self.assertIn("no project scope", project_rows["codex"].note)
+        self.assertIn("no project scope", project_rows["antigravity"].note)
 
     def test_both_checklists_decide_hosts_and_unchecked_items(self):
         everything_but_manager = [name for name in AGENTS + SKILLS if name != "manager"]
         self.answer(["claude", "opencode"], everything_but_manager)
         chosen = self.resolve(installer.Selection({}, ["architect"]))
-        self.assertEqual(chosen.hosts, {"claude": True, "codex": False, "opencode": True, "kilo": False})
+        self.assertEqual(chosen.hosts, {"claude": True, "codex": False, "antigravity": False,
+                                        "opencode": True, "kilo": False})
         self.assertEqual(chosen.excluded, ["manager"])
         hosts_screen, items_screen = self.shown
         self.assertEqual(hosts_screen.checked(), ["claude", "opencode"])

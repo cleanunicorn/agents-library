@@ -33,9 +33,10 @@ class ReleaseVersionTests(unittest.TestCase):
         self.git('clone', str(self.remote), str(self.clone), cwd=self.root)
         self.git('config', 'commit.gpgsign', 'false')
         self.git('config', 'core.hooksPath', '/dev/null')
-        manifest = self.clone / '.codex-plugin/plugin.json'
-        manifest.parent.mkdir()
-        manifest.write_text(json.dumps({'version': '2.5.1'}) + '\n')
+        for rel in ('.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json'):
+            manifest = self.clone / rel
+            manifest.parent.mkdir()
+            manifest.write_text(json.dumps({'version': '2.5.1'}) + '\n')
         helper = REPO / 'scripts/release-version.sh'
         if helper.exists():
             (self.clone / 'scripts').mkdir()
@@ -87,6 +88,7 @@ class ReleaseVersionTests(unittest.TestCase):
         real_git = shutil.which('git')
         self.intercept_push(f"subprocess.run([{real_git!r}, *args], check=True)\nsys.exit(1)\n")
         self.assertEqual(self.release(), 'version=2.5.2')
+        self.assertEqual(json.loads((self.clone / '.antigravity-plugin/plugin.json').read_text())['version'], '2.5.2')
         self.assertEqual(self.git('tag').stdout.strip(), 'v2.5.2')
         self.assertEqual(self.git('log', '--format=%s', '--grep=^release:').stdout.splitlines(),
                          ['release: v2.5.2'])
@@ -94,8 +96,8 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_competing_release_retries_from_new_remote_tip(self):
         competitor = self.root / 'competitor'
         self.git('clone', str(self.remote), str(competitor), cwd=self.root)
-        manifest = competitor / '.codex-plugin/plugin.json'
-        manifest.write_text(json.dumps({'version': '2.5.2'}) + '\n')
+        for rel in ('.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json'):
+            (competitor / rel).write_text(json.dumps({'version': '2.5.2'}) + '\n')
         self.git('add', '.', cwd=competitor)
         self.git('-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
                  'commit', '-m', 'release: v2.5.2', cwd=competitor)
