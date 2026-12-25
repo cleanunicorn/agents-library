@@ -7,8 +7,10 @@ root executes them. The evals exist for two reasons:
   output contracts, gates). A model update or a skill edit that degrades them
   should be caught by re-running the suite.
 - **Retirement detection** — the runner can run a skill's cases *without* that
-  skill loaded. If the bare model passes anyway, the skill is a retirement
-  candidate; its evals stay in the repo as regression tests either way.
+  skill loaded. If the bare model passes the cases on its own, at or above the
+  90% pass-rate floor, the skill is a retirement candidate; its evals stay in
+  the repo as regression tests either way. Failed, incomplete, or error-ridden
+  comparisons are inconclusive, not evidence to retire anything.
 
 **Evals are manual-only.** The runner is never wired to CI, git hooks, or push
 automation, and must not be — a full sweep launches hundreds of real agent
@@ -18,7 +20,7 @@ runs. Run it by hand, scoped, when you change a skill or update the model.
 
 ```
 run_evals.py                      # the shared runner (stdlib Python 3)
-scripts/test-run-evals.py         # offline tests of its transcript parsing
+scripts/test-run-evals.py         # offline tests of transcript parsing and ablation verdicts
 skills/<name>/evals/cases.json    # at least 5 positive and 5 negative cases per skill
 eval-results/                     # JSON results per run (gitignored)
 ```
@@ -72,12 +74,43 @@ Ablation / retirement:
 
 ```sh
 # happy-path cases WITH vs WITHOUT the skill loaded; prints
-# "RETIREMENT CANDIDATE" when the without-arm matches the with-arm
+# "RETIREMENT CANDIDATE" when the without-arm meets the 90% floor
+# and matches the with-arm (see "Ablation verdicts" below)
 python3 run_evals.py --ablation --skill plan
 
 # a single arm, manually
 python3 run_evals.py --skill review --without-skill review
 ```
+
+### Ablation verdicts
+
+Ablation compares only the skill's positive (`should_trigger`) cases, run
+twice: with every skill loaded (`with`) and with the skill under test left out
+(`without`). The printed verdict (`ablation_verdict` in `run_evals.py`) is
+evidence about replacement, not an instruction to delete the skill:
+
+- **`RETIREMENT CANDIDATE`** — the without-arm passes at least **90%** of its
+  trials (`RETIREMENT_MIN_PASS_PERCENT` in `run_evals.py`) and its pass count
+  is equal to or higher than the with-arm's. The floor is inclusive: 9/10
+  qualifies, 8/10 does not. A matching but low score (for example both arms at
+  0/N or 2/3) never recommends retirement.
+- **`keep`** — the with-arm passes more trials than the without-arm. This is
+  also the verdict when the without-arm is below 90% but trails the with-arm.
+- **`inconclusive`** — there is not enough trustworthy evidence: either arm has
+  no trials; the arms do not cover the same cases or the same trial counts; the
+  run selects only part of the suite (for example `--ablation --case ...`, which
+  omits other positive cases); any trial ended in an agent or harness error
+  (missing `claude` CLI, timeout, non-zero exit, or an assertion-runner error);
+  or both arms are below 90% and the without-arm does not trail the with-arm.
+
+The verdict line prints both pass counts and the reason, for example:
+
+```
+== ablation plan: with 0/3 vs without 0/3 -> inconclusive — both arms are below the 90% pass-rate floor
+```
+
+The policy is tested offline with mocked arm results in
+`scripts/test-run-evals.py`; no paid behavioral run is needed to check it.
 
 Debugging:
 
@@ -92,8 +125,8 @@ python3 run_evals.py --skill plan --case pl-h1 --trials 1 --keep-workspaces
 python3 run_evals.py --skill manager --case mg-h3 --trials 1 --trace
 ```
 
-The transcript parser and the trace are tested offline, on synthetic
-transcripts, by `scripts/test-run-evals.py` in the local gate — no agent runs.
+The transcript parser, the trace, and the ablation verdict policy are tested
+offline by `scripts/test-run-evals.py` in the local gate — no agent runs.
 
 **Cost note:** for a normal sweep, multiply the case counts printed by
 `--dry-run` by `--trials` (default 3) to get the number of agent runs. Ablation

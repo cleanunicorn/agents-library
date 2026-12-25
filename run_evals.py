@@ -19,6 +19,7 @@ Usage:
                                                 # happy-path cases WITH vs
                                                 # WITHOUT the skill loaded;
                                                 # flags retirement candidates
+                                                # (90% floor, see docs/evals.md)
   python3 run_evals.py --without-skill review --skill review
                                                 # single ablation arm
   python3 run_evals.py --skill manager --trace  # also record per-trial
@@ -71,6 +72,13 @@ SKILLS_DIR = REPO / "skills"
 RESULTS_DIR = REPO / "eval-results"
 
 DEFAULT_TIMEOUT = 900  # seconds per trial
+
+# --ablation verdict policy (docs/evals.md). Retirement needs complete,
+# error-free, equal coverage in both arms and a without-arm that clears this
+# pass-rate floor; matching failure is not evidence that the bare model can
+# replace the skill.
+RETIREMENT_MIN_PASS_PERCENT = 90
+HARNESS_ERROR_PREFIXES = ("agent-error:", "assertion-error ")
 
 # The host's sub-agent tool; "Task" is its name before Claude Code renamed it.
 DELEGATION_TOOLS = {"Agent", "Task"}
@@ -446,6 +454,75 @@ def run_suite(args, tmp_root, skill, suite, loaded_skills, isolate_settings, lab
     return results
 
 
+def _arm_trials(results):
+    return [trial for trials in results.values() for trial in trials]
+
+
+def _arm_stats(results):
+    trials = _arm_trials(results)
+    return sum(1 for t in trials if t.get("passed")), len(trials)
+
+
+def _harness_errors(results):
+    return [
+        str(failure)
+        for trial in _arm_trials(results)
+        for failure in (trial.get("failures") or [])
+        if str(failure).startswith(HARNESS_ERROR_PREFIXES)
+    ]
+
+
+def ablation_verdict(with_results, without_results, suite=None):
+    """Return (verdict, detail) for one skill's ablation comparison.
+
+    verdict is "RETIREMENT CANDIDATE", "keep" or "inconclusive". Coverage must
+    be complete (when suite is given, every positive case must be present) and
+    equal between arms, with no agent/harness errors. Retirement then needs the
+    without-arm to pass at least RETIREMENT_MIN_PASS_PERCENT of its trials and
+    match or beat the with-arm's pass count.
+    """
+    with_cases, without_cases = set(with_results), set(without_results)
+    if with_cases != without_cases:
+        return ("inconclusive",
+                "unequal case coverage between arms "
+                f"(with {sorted(with_cases)}, without {sorted(without_cases)})")
+    if suite is not None:
+        expected = {c["id"] for c in suite.get("cases", [])
+                    if c.get("should_trigger")}
+        missing = sorted(expected - with_cases)
+        extra = sorted(with_cases - expected)
+        if missing or extra:
+            parts = []
+            if missing:
+                parts.append(f"missing positive case(s) {missing}")
+            if extra:
+                parts.append(f"unexpected case(s) {extra}")
+            return ("inconclusive", "incomplete coverage: " + "; ".join(parts))
+    unequal = sorted(c for c in with_cases
+                     if len(with_results[c]) != len(without_results[c]))
+    if unequal:
+        return ("inconclusive",
+                f"unequal trial counts between arms for case(s) {unequal}")
+    counts = [len(with_results[c]) for c in with_cases]
+    if not counts or any(n == 0 for n in counts):
+        return ("inconclusive",
+                "incomplete coverage: every case needs at least one trial")
+    errors = _harness_errors(with_results) + _harness_errors(without_results)
+    if errors:
+        return ("inconclusive",
+                f"{len(errors)} agent/harness error(s) in the arms ({errors[0]})")
+    wp, wt = _arm_stats(with_results)
+    op, ot = _arm_stats(without_results)
+    floor = RETIREMENT_MIN_PASS_PERCENT
+    if op * 100 >= ot * floor and op >= wp:
+        return ("RETIREMENT CANDIDATE",
+                f"without-arm meets the {floor}% pass-rate floor "
+                "and matches or beats the with-arm")
+    if wp > op:
+        return ("keep", "with-arm passes more trials than without-arm")
+    return ("inconclusive", f"both arms are below the {floor}% pass-rate floor")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -461,7 +538,8 @@ def main():
                     help="load every repo skill except this one (single ablation arm)")
     ap.add_argument("--ablation", action="store_true",
                     help="run happy-path cases WITH and WITHOUT each selected "
-                         "skill and compare (retirement-candidate detection)")
+                         "skill and compare (retirement candidate only when the "
+                         "without-arm meets the 90%% floor and matches the with-arm)")
     ap.add_argument("--dry-run", action="store_true",
                     help="validate case files and exit")
     ap.add_argument("--build-only", action="store_true",
@@ -520,15 +598,11 @@ def main():
                                     isolate_settings, label="without")
             report["skills"][s] = {"with": with_arm, "without": without_arm}
             if not args.build_only:
-                def rate(res):
-                    total = sum(len(t) for t in res.values())
-                    ok = sum(1 for ts in res.values() for t in ts if t.get("passed"))
-                    return ok, total
-                wp, wt = rate(with_arm)
-                op, ot = rate(without_arm)
-                verdict = ("RETIREMENT CANDIDATE — passes without the skill"
-                           if ot and op >= wp else "keep — skill still earns its pass rate")
-                print(f"  == ablation {s}: with {wp}/{wt} vs without {op}/{ot} -> {verdict}")
+                wp, wt = _arm_stats(with_arm)
+                op, ot = _arm_stats(without_arm)
+                verdict, detail = ablation_verdict(with_arm, without_arm, suite)
+                print(f"  == ablation {s}: with {wp}/{wt} vs without {op}/{ot} "
+                      f"-> {verdict} — {detail}")
         else:
             loaded = all_skills()
             if args.without_skill:

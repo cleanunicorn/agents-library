@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Exercise run_evals.py's transcript parsing offline, on synthetic transcripts.
+"""Exercise run_evals.py offline: transcript parsing, traces, and ablation verdicts.
 
 The eval runner reads `claude -p --output-format stream-json` output, one JSON
 event per line. These tests hold the parsing contract without Claude,
 credentials, or network: `parse_transcript` keeps the text and skill set the
 runner has always graded on, and `run_agent` keeps its command, timeout, and
-error mapping. `subprocess.run` is mocked; no agent is ever started.
+error mapping. Ablation tests call the retirement comparator with mocked arm
+results. `subprocess.run` is mocked; no agent is ever started.
 
 Every transcript fixture is defined once, in TRANSCRIPTS below. Any other
 harness that needs these shapes imports this module rather than copying them.
@@ -16,6 +17,7 @@ import importlib.util
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -320,6 +322,166 @@ class RunCaseTests(unittest.TestCase):
             [trial] = runner.run_case(args, Path(tmp), self.SUITE, self.CASE, [], True)
         run.assert_not_called()
         self.assertEqual(trial, {"workspace": tmp, "built": True})
+
+
+class AblationVerdictTests(unittest.TestCase):
+    """The retirement policy is decided on mocked arm results, never an agent."""
+
+    TIMEOUT = "agent-error: timeout"
+    MISSING_CLI = "agent-error: claude CLI not found on PATH"
+
+    @staticmethod
+    def trial(outcome):
+        if outcome is True:
+            return {"passed": True, "failures": []}
+        if outcome is False:
+            return {"passed": False, "failures": ["output_regex: missing"]}
+        return {"passed": False, "failures": [outcome]}
+
+    @classmethod
+    def arm(cls, outcomes):
+        return {cid: [cls.trial(o) for o in results]
+                for cid, results in outcomes.items()}
+
+    def verdict(self, with_outcomes, without_outcomes, suite=None):
+        return runner.ablation_verdict(
+            self.arm(with_outcomes), self.arm(without_outcomes), suite)
+
+    def test_successful_match_is_a_retirement_candidate(self):
+        verdict, detail = self.verdict(
+            {"h1": [True, True, True], "h2": [True, True, True]},
+            {"h1": [True, True, True], "h2": [True, True, True]})
+        self.assertEqual(verdict, "RETIREMENT CANDIDATE")
+        self.assertIn("90%", detail)
+
+    def test_without_arm_above_the_floor_can_beat_a_failing_with_arm(self):
+        verdict, _ = self.verdict({"h1": [True] * 8 + [False] * 2},
+                                  {"h1": [True] * 9 + [False]})
+        self.assertEqual(verdict, "RETIREMENT CANDIDATE")
+
+    def test_floor_is_inclusive_at_ninety_percent(self):
+        verdict, _ = self.verdict({"h1": [True] * 9 + [False]},
+                                  {"h1": [True] * 9 + [False]})
+        self.assertEqual(verdict, "RETIREMENT CANDIDATE")
+
+    def test_equal_failures_never_recommend_retirement(self):
+        verdict, detail = self.verdict({"h1": [False, False, False]},
+                                       {"h1": [False, False, False]})
+        self.assertEqual(verdict, "inconclusive")
+        self.assertIn("90%", detail)
+
+    def test_partial_failures_below_the_floor_are_inconclusive(self):
+        for with_arm, without_arm in (
+            ([True, True, False], [True, True, False]),
+            ([False] * 6, [True] * 3 + [False] * 3),
+            ([True] * 8 + [False] * 2, [True] * 8 + [False] * 2),
+        ):
+            with self.subTest(with_arm=with_arm, without_arm=without_arm):
+                verdict, _ = self.verdict({"h1": with_arm}, {"h1": without_arm})
+                self.assertEqual(verdict, "inconclusive")
+
+    def test_regression_keeps_the_skill(self):
+        for with_arm, without_arm in (
+            ([True, True, True], [True, False, False]),
+            ([True, True, False], [False, False, False]),
+            ([True] * 10, [True] * 9 + [False]),
+        ):
+            with self.subTest(with_arm=with_arm, without_arm=without_arm):
+                verdict, _ = self.verdict({"h1": with_arm}, {"h1": without_arm})
+                self.assertEqual(verdict, "keep")
+
+    def test_agent_and_harness_errors_are_inconclusive(self):
+        for error in (self.TIMEOUT, self.MISSING_CLI,
+                      "agent-error: claude exited 1: boom",
+                      "assertion-error output_regex: bad pattern"):
+            with self.subTest(error=error):
+                # Counted as plain failures, either comparison below would be
+                # 9/10 vs 9/10 and recommend retirement. The error overrides it.
+                verdict, detail = self.verdict(
+                    {"h1": [True] * 9 + [error]},
+                    {"h1": [True] * 9 + [False]})
+                self.assertEqual(verdict, "inconclusive")
+                self.assertIn(error, detail)
+                verdict, _ = self.verdict(
+                    {"h1": [True] * 9 + [False]},
+                    {"h1": [True] * 9 + [error]})
+                self.assertEqual(verdict, "inconclusive")
+
+    def test_incomplete_or_unequal_coverage_is_inconclusive(self):
+        cases = (
+            ("missing case", {"h1": [True] * 3, "h2": [True] * 3},
+             {"h1": [True] * 3}),
+            ("missing without arm", {"h1": [True] * 3}, {}),
+            ("no trials", {"h1": []}, {"h1": []}),
+            ("unequal trials", {"h1": [True] * 3}, {"h1": [True] * 2}),
+            ("empty case among covered cases", {"h1": [True] * 3, "h2": []},
+             {"h1": [True] * 3, "h2": []}),
+        )
+        for label, with_arm, without_arm in cases:
+            with self.subTest(label):
+                verdict, _ = self.verdict(with_arm, without_arm)
+                self.assertEqual(verdict, "inconclusive")
+
+    def test_partial_suite_coverage_is_inconclusive_even_when_arms_match(self):
+        suite = {"skill": "plan", "cases": [
+            {"id": "h1", "should_trigger": True},
+            {"id": "h2", "should_trigger": True},
+            {"id": "n1", "should_trigger": False},
+        ]}
+        verdict, detail = self.verdict(
+            {"h1": [True] * 3}, {"h1": [True] * 3}, suite)
+        self.assertEqual(verdict, "inconclusive")
+        self.assertIn("h2", detail)
+
+        full = {"h1": [True] * 3, "h2": [True] * 3}
+        verdict, _ = self.verdict(full, full, suite)
+        self.assertEqual(verdict, "RETIREMENT CANDIDATE")
+
+        extra = {"h1": [True] * 3, "h2": [True] * 3, "n1": [True] * 3}
+        verdict, _ = self.verdict(extra, extra, suite)
+        self.assertEqual(verdict, "inconclusive")
+
+
+class AblationOutputTests(unittest.TestCase):
+    """main prints the verdict from ablation_verdict; mocked suites, no agent."""
+
+    def run_main(self, with_outcomes, without_outcomes):
+        arms = {"with": AblationVerdictTests.arm({"h1": with_outcomes}),
+                "without": AblationVerdictTests.arm({"h1": without_outcomes})}
+        suite = {"skill": "plan",
+                 "cases": [{"id": "h1", "should_trigger": True}]}
+        out = io.StringIO()
+
+        def fake_run_suite(args, tmp_root, skill, suite, loaded_skills,
+                           isolate_settings, label=""):
+            return arms[label]
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(runner, "all_skills", return_value=["plan"]), \
+                mock.patch.object(runner, "load_suite", return_value=suite), \
+                mock.patch.object(runner, "validate_suite", return_value=[]), \
+                mock.patch.object(runner, "claude_supports", return_value=True), \
+                mock.patch.object(runner, "run_suite", side_effect=fake_run_suite), \
+                mock.patch.object(runner, "RESULTS_DIR", Path(tmp) / "results"), \
+                mock.patch.object(sys, "argv",
+                                  ["run_evals.py", "--ablation", "--skill", "plan"]), \
+                contextlib.redirect_stdout(out):
+            runner.main()
+        return out.getvalue()
+
+    def test_main_prints_inconclusive_when_both_arms_fail(self):
+        out = self.run_main([False, False, False], [False, False, False])
+        self.assertIn("-> inconclusive", out)
+        self.assertNotIn("RETIREMENT CANDIDATE", out)
+
+    def test_main_prints_retirement_candidate_for_a_successful_match(self):
+        out = self.run_main([True, True, True], [True, True, True])
+        self.assertIn("-> RETIREMENT CANDIDATE", out)
+
+    def test_main_prints_keep_for_a_regression(self):
+        out = self.run_main([True, True, True], [True, False, False])
+        self.assertIn("-> keep", out)
+        self.assertNotIn("RETIREMENT CANDIDATE", out)
 
 
 if __name__ == "__main__":
