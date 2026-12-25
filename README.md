@@ -631,7 +631,8 @@ persistent console
 (`scripts/test-herdr-prompt-delivery.py`), the manager's worker watcher against a
 stub `herdr` (`scripts/test-manager-watcher.py`), the shared Herdr workspace-rename step
 against a stub `herdr` (`scripts/test-rename-herdr-workspace.sh`), the eval runner's
-offline transcript parsing and delegation traces (`scripts/test-run-evals.py`),
+offline transcript parsing, delegation traces, and ablation verdicts
+(`scripts/test-run-evals.py`),
 and eval cases with `run_evals.py --dry-run`.
 The command is local and manual: it starts no model runs, needs no credentials,
 and changes no installed plugins. It requires `bash`, Python 3.9+, and the usual
@@ -670,9 +671,12 @@ route to a *different* skill — executed by [`run_evals.py`](run_evals.py) at t
 root. Each trial runs the prompt through a real agent in a fresh temporary
 workspace (fixtures include fake `gh` shims, so no network is needed) and
 grades outcomes, not whether the skill loaded. The runner also supports
-ablation (`--ablation`) to detect skills the bare model can already replace.
-The temporary workspace does not restrict filesystem access; see the eval
-guide for the limits of this separation.
+ablation (`--ablation`) to flag retirement candidates: skills whose positive
+cases the bare model passes at or above a 90% pass-rate floor without the skill
+loaded. Incomplete, low-scoring, or error-ridden comparisons are reported as
+inconclusive rather than recommending retirement. The temporary workspace does
+not restrict filesystem access; see the eval guide for the limits of this
+separation.
 
 Evals are **manual-only** — never wired to CI or git hooks. Start with
 `python3 run_evals.py --dry-run`; see [docs/evals.md](docs/evals.md) for the
