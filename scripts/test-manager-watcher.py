@@ -28,6 +28,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from prose_contract import ProseTestCase, flat, section
+
 
 ROOT = Path(__file__).resolve().parent.parent
 MANAGER = ROOT / "skills" / "manager"
@@ -747,27 +749,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("no-such-dir", missing.stdout)
 
 
-def flat(text):
-    """Collapse whitespace so a rule wrapped across lines still matches."""
-    return " ".join(text.split())
-
-
-def section(text, heading):
-    found = re.search(rf"(?ms)^## {heading}\n.*?(?=^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"no '## {heading}' section")
-    return found.group(0)
-
-
-class ProseContractTests(unittest.TestCase):
+class ProseContractTests(ProseTestCase):
     """The manager's side: the watcher is started, drained, and kept healthy."""
 
-    def read(self, relative):
-        return (MANAGER / relative).read_text(encoding="utf-8")
-
-    def expect(self, label, text, pattern, why):
-        if not re.search(pattern, flat(text)):
-            self.fail(f"{label}: {why} — nothing matched {pattern!r}")
+    skill = MANAGER
 
     def watch(self):
         return section(self.read("references/herdr.md"), "Watch for prompts")

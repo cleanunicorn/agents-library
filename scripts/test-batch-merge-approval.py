@@ -16,6 +16,8 @@ import re
 import unittest
 from pathlib import Path
 
+from prose_contract import ProseTestCase, section
+
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "batch-merge-prs"
@@ -38,14 +40,6 @@ ESCALATIONS = {
 }
 
 
-def section(text, heading):
-    """Return one `## heading` section, up to the next one."""
-    found = re.search(rf"(?ms)^## {heading}\n.*?(?=^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"no '## {heading}' section")
-    return found.group(0)
-
-
 def relay_list(policy):
     """Return the numbered escalation list under § Approvals' relay bullet."""
     found = re.search(r"(?ms)^- \*\*Relay to the user only\*\*.*?(?=^\S|\Z)", policy)
@@ -54,14 +48,8 @@ def relay_list(policy):
     return found.group(0)
 
 
-class BatchMergeApprovalTests(unittest.TestCase):
-    def read(self, relative):
-        return (SKILL / relative).read_text(encoding="utf-8")
-
-    def expect(self, label, text, pattern, why):
-        # Prose wraps anywhere; match the words, not the line breaks.
-        if not re.search(pattern, " ".join(text.split())):
-            self.fail(f"{label}: {why} — nothing matched {pattern!r}")
+class BatchMergeApprovalTests(ProseTestCase):
+    skill = SKILL
 
     def test_old_relay_everything_rule_is_gone(self):
         for path in sorted(SKILL.rglob("*.md")):
