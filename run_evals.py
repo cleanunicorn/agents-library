@@ -377,8 +377,7 @@ def run_case(args, tmp_root, suite, case, loaded_skills, isolate_settings):
             try:
                 ok = check_assertion(a, output, ws)
             except Exception as e:  # bad assertion should fail loudly, not pass
-                ok, e_note = False, str(e)
-                failures.append(f"assertion-error {a['type']}: {e_note}")
+                failures.append(f"assertion-error {a['type']}: {e}")
                 continue
             if not ok:
                 failures.append(f"{a['type']}: {a.get('pattern', a.get('path', a.get('cmd', '')))}")
@@ -406,7 +405,7 @@ def run_case(args, tmp_root, suite, case, loaded_skills, isolate_settings):
     return trials
 
 
-def summarize_case(case, trials):
+def summarize_case(trials):
     n = len(trials)
     passes = sum(1 for t in trials if t.get("passed"))
     trig = sum(1 for t in trials if t.get("trigger_ok"))
@@ -431,7 +430,7 @@ def run_suite(args, tmp_root, skill, suite, loaded_skills, isolate_settings, lab
         results[case["id"]] = trials
         if args.build_only:
             continue
-        passes, trig, n, used = summarize_case(case, trials)
+        passes, trig, n, used = summarize_case(trials)
         flag = "" if passes == n else "  <-- FAIL" if passes == 0 else "  <-- FLAKY"
         extra = f"  skills-used: {','.join(used)}" if used else ""
         print(f"  {case['id']:<10} pass {passes}/{n}  trigger-ok {trig}/{n}{extra}{flag}")

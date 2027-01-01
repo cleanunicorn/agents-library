@@ -95,12 +95,12 @@ class Item:
         return self.name + ".md" if self.kind == "agent" else self.name
 
 
-def discover_items(repo: Path = REPO) -> List[Item]:
-    agents = [Item("agent", p.stem, p) for p in sorted((repo / "agents").glob("*.md"))]
+def discover_items() -> List[Item]:
+    agents = [Item("agent", p.stem, p) for p in sorted((REPO / "agents").glob("*.md"))]
     skills = [Item("skill", p.parent.name, p.parent)
-              for p in sorted((repo / "skills").glob("*/SKILL.md"))]
+              for p in sorted((REPO / "skills").glob("*/SKILL.md"))]
     if not agents or not skills:
-        raise Fatal(f"agents/ or skills/ not found at {repo}; run the installer from a complete clone")
+        raise Fatal(f"agents/ or skills/ not found at {REPO}; run the installer from a complete clone")
     return agents + skills
 
 
