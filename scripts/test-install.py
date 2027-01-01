@@ -526,7 +526,7 @@ class PluginHostTests(Sandbox):
 
     def test_unexpected_plugin_listings_mean_not_installed(self):
         for claude, codex, agy in (("{}", "[]", "{}"), ("[1]", '{"installed": [1]}', "[1]"),
-                                   ("[]", '{"installed": {}}', "null")):
+                                   ("[]", '{"installed": {}}', "null"), ("not json",) * 3):
             (self.stubs / "claude-list.json").write_text(claude)
             (self.stubs / "codex-list.json").write_text(codex)
             (self.stubs / "agy-list.json").write_text(agy)
@@ -534,6 +534,12 @@ class PluginHostTests(Sandbox):
             self.assertEqual(code, 0, (claude, codex, agy, stderr))
             self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library",
                                    "INSTALLED antigravity/agents-library"])
+
+    def test_a_failed_plugin_listing_means_not_installed(self):
+        (self.stubs / "agy").write_text('#!/bin/sh\n[ "$2" = list ] || exit 0\n'
+                                        'echo \'[{"name": "agents-library"}]\'; exit 1\n')
+        code, out, _ = self.run_installer("--yes", "--hosts", "antigravity")
+        self.assertEqual((code, out), (0, ["INSTALLED antigravity/agents-library"]))
 
     def test_dry_run_runs_no_plugin_command(self):
         code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex,antigravity", "--dry-run")
@@ -558,6 +564,86 @@ class PluginHostTests(Sandbox):
         self.assertEqual(out, ["FAILED claude/agents-library", "FAILED antigravity/agents-library",
                                "LINKED opencode/architect"])
         self.assertIn("exited 1", stderr)
+
+    def failing_cli(self, name, script):
+        """Replace a host CLI with one that lists no plugin and fails at everything else."""
+        (self.stubs / name).write_text(f'#!/bin/sh\ncase "$*" in "plugin list"*) echo "[]"; exit 0 ;; esac\n{script}\n')
+
+    def test_failure_reason_names_the_command_and_quotes_its_output(self):
+        commands = {"claude": "claude plugin install agents-library --marketplace cleanunicorn/agents-library --scope user",
+                    "codex": "codex plugin add agents-library@agents-library",
+                    "antigravity": r"agy plugin install /\S+/agents-library"}
+        for script in ("echo noise; echo ' why ' >&2; exit 7", "echo ' why '; exit 7"):
+            for host, command in commands.items():
+                with self.subTest(host=host, script=script):
+                    self.failing_cli(installer.HOSTS[host].binary, script)
+                    code, out, stderr = self.run_installer("--yes", "--hosts", host)
+                    self.assertEqual((code, out), (3, [f"FAILED {host}/agents-library"]))
+                    self.assertRegex(stderr, rf"(?m)^install: {host}/agents-library: `{command}` exited 7: why$")
+
+    def test_claude_is_updated_only_where_this_scope_has_it(self):
+        entry = {"id": "agents-library@agents-library", "scope": "project"}
+        cases = [([], {**entry, "projectPath": str(self.project)}, "INSTALLED"),
+                 (["--project"], {**entry, "scope": "user"}, "INSTALLED"),
+                 (["--project"], {**entry, "projectPath": "/another/project"}, "INSTALLED"),
+                 (["--project"], {**entry, "projectPath": str(self.project.resolve())}, "UPDATED")]
+        for args, listed, status in cases:
+            with self.subTest(args=args, listed=listed):
+                (self.stubs / "claude-list.json").write_text(json.dumps([listed]))
+                code, out, _ = self.run_installer("--yes", "--hosts", "claude", *args)
+                self.assertEqual((code, out), (0, [f"{status} claude/agents-library"]))
+
+    def test_failed_marketplace_refresh_stops_a_claude_update(self):
+        (self.stubs / "claude-list.json").write_text(
+            '[{"id": "agents-library@agents-library", "scope": "user"}]')
+        (self.stubs / "claude-exit-marketplace").write_text("1")
+        code, out, _ = self.run_installer("--yes", "--hosts", "claude")
+        self.assertEqual((code, out), (3, ["FAILED claude/agents-library"]))
+        self.assertFalse(any(call.startswith("claude plugin update") for call in self.calls()))
+
+    def test_failed_codex_update_is_reported(self):
+        (self.stubs / "codex-list.json").write_text(
+            '{"installed": [{"pluginId": "agents-library@agents-library"}]}')
+        (self.stubs / "codex-exit-marketplace").write_text("1")
+        code, out, _ = self.run_installer("--yes", "--hosts", "codex")
+        self.assertEqual((code, out), (3, ["FAILED codex/agents-library"]))
+
+    def install_antigravity(self, patch, dry_run=False):
+        """Run install_plugin in this process under `patch`; return its status, stdout and stderr."""
+        ledger = installer.Ledger(dry_run=dry_run)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.stubs}:/usr/bin:/bin", "STUB_DIR": str(self.stubs)}), \
+                patch, contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            installer.install_plugin("antigravity", None, ledger)
+        return ledger.status, out.getvalue(), err.getvalue()
+
+    def test_failed_antigravity_staging_is_reported_and_a_dry_run_stages_nothing(self):
+        full_disk = mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full"))
+        status, out, err = self.install_antigravity(full_disk)
+        self.assertEqual((status, out), (3, "FAILED antigravity/agents-library\n"))
+        self.assertIn("install: antigravity/agents-library: disk full\n", err)
+        status, out, _ = self.install_antigravity(full_disk, dry_run=True)
+        self.assertEqual((status, out), (0, "INSTALLED antigravity/agents-library\n"))
+
+    def test_antigravity_staging_keeps_symlinks(self):
+        clone = self.root / "clone"
+        (clone / "agents").mkdir(parents=True)
+        (clone / "agents" / "architect.md").write_text("agent\n")
+        (clone / "agents" / "alias.md").symlink_to("architect.md")
+        (self.stubs / "agy").write_text('#!/bin/sh\ncase "$*" in "plugin list"*) echo "[]"; exit 0 ;; esac\n'
+                                        'readlink "$3/agents/alias.md" > "$STUB_DIR/staged-link.txt"\n')
+        status, out, err = self.install_antigravity(mock.patch.object(installer, "REPO", clone))
+        self.assertEqual((status, out), (0, "INSTALLED antigravity/agents-library\n"), err)
+        self.assertEqual((self.stubs / "staged-link.txt").read_text(), "architect.md\n")
+
+    def test_hosts_without_project_scope_are_skipped_before_any_command(self):
+        code, out, stderr = self.run_installer("--yes", "--project", "--hosts", "codex,antigravity")
+        self.assertEqual((code, out), (0, ["SKIPPED codex/agents-library", "SKIPPED antigravity/agents-library"]))
+        self.assertIn("install: codex/agents-library: Codex has no project scope; "
+                      "run without --project to install it\n", stderr)
+        self.assertIn("install: antigravity/agents-library: Antigravity CLI has no project scope; "
+                      "run without --project to install it\n", stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_saved_plugin_host_missing_from_path_is_failed(self):
         self.run_installer("--yes", "--hosts", "claude")

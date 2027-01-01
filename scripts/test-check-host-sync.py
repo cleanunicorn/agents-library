@@ -44,6 +44,7 @@ class SyncTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         self.assertIn(message, result.stdout)
+        return result.stdout
 
     def test_valid_links_from_another_directory(self):
         self.check(0, f"{self.host}/ in sync (2 symlinks)")
@@ -115,13 +116,9 @@ class SyncTests(unittest.TestCase):
     def test_broken_mirror_leaves_the_other_one_clean(self):
         self.agent.unlink()
         self.agent.write_text("agent\n")
-        result = subprocess.run(
-            ["bash", str(self.root / "scripts" / CHECKER.name)],
-            cwd=tempfile.gettempdir(), capture_output=True, text=True,
-        )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("MISSING:", result.stdout)
-        self.assertIn(f"{HOST_DIRS[1]}/ in sync (2 symlinks)", result.stdout)
+        output = self.check(1, "MISSING:")
+        self.assertNotIn(f"{self.host}/ in sync", output)
+        self.assertIn(f"{HOST_DIRS[1]}/ in sync (2 symlinks)", output)
 
 
 class HostListAgreementTests(unittest.TestCase):

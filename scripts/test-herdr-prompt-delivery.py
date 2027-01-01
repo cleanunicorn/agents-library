@@ -20,6 +20,8 @@ import re
 import unittest
 from pathlib import Path
 
+from prose_contract import flat
+
 
 ROOT = Path(__file__).resolve().parent.parent
 REFERENCES = sorted(ROOT.glob("skills/*/references/herdr.md"))
@@ -57,11 +59,6 @@ SECOND_MISS = {
 
 # An unconditional instruction to prompt without the gate must not return.
 FORBIDDEN = re.compile(r"prompt[^.]*\b(without|no)\s+`--wait`", re.IGNORECASE)
-
-
-def flat(text):
-    """Collapse whitespace so a rule wrapped across lines still matches."""
-    return " ".join(text.split())
 
 
 def problems(text, skill):

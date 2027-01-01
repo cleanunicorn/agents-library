@@ -22,39 +22,15 @@ import re
 import unittest
 from pathlib import Path
 
+from prose_contract import ProseTestCase, flat, rule, section
+
 
 ROOT = Path(__file__).resolve().parent.parent
 MANAGER = ROOT / "skills" / "manager"
 
 
-def flat(text):
-    """Collapse whitespace so a rule wrapped across lines still matches."""
-    return " ".join(text.split())
-
-
-def section(text, heading):
-    """Return one `## heading` section, up to the next one."""
-    found = re.search(rf"(?ms)^## {heading}\n.*?(?=^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"no '## {heading}' section")
-    return found.group(0)
-
-
-def rule(text, number):
-    """Return one numbered rule from SKILL.md's Rules list."""
-    found = re.search(rf"(?ms)^{number}\. .*?(?=^\d+\. |^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"SKILL.md has no rule {number}")
-    return found.group(0)
-
-
-class ManagerConsoleTests(unittest.TestCase):
-    def read(self, relative):
-        return (MANAGER / relative).read_text(encoding="utf-8")
-
-    def expect(self, label, text, pattern, why):
-        if not re.search(pattern, flat(text)):
-            self.fail(f"{label}: {why} — nothing matched {pattern!r}")
+class ManagerConsoleTests(ProseTestCase):
+    skill = MANAGER
 
     def test_the_console_persists_across_messages(self):
         persists = rule(self.read("SKILL.md"), 10)
@@ -142,6 +118,18 @@ class ManagerConsoleTests(unittest.TestCase):
                     r"§ Output budget paragraph", "a helper's brief omits the output budget")
         self.expect("SKILL.md rule 9", rule(self.read("SKILL.md"), 9), r"§ Output budget",
                     "the manager's own rule no longer bounds its commands")
+
+    def test_the_shared_helpers_reject_missing_prose(self):
+        # Every prose test relies on prose_contract.py; a helper that stopped
+        # failing would turn them all green at once.
+        text = "## Rules\n1. One\n   rule.\n"
+        self.expect("sample", text, r"One rule\.", "a wrapped line no longer matches")
+        with self.assertRaisesRegex(AssertionError, "sample: gone"):
+            self.expect("sample", text, r"Another rule", "gone")
+        with self.assertRaisesRegex(AssertionError, "no '## Board' section"):
+            section(text, "Board")
+        with self.assertRaisesRegex(AssertionError, "no rule 2"):
+            rule(text, 2)
 
 
 if __name__ == "__main__":

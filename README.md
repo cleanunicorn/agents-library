@@ -139,7 +139,7 @@ installed alone. The manager never merges a PR.
 ![/review-ux-psychology: a flow reviewed against behavioral principles for a named metric.](docs/assets/skill-review-ux-psychology.png)
 
 [`/review-ux-psychology`](skills/review-ux-psychology/SKILL.md) is the
-behavior-and-conversion counterpart to `review`: it targets conversion rather than code quality. It. It reviews a screen,
+behavior-and-conversion counterpart to `review`: it targets conversion rather than code quality. It reviews a screen,
 flow, path, or branch diff against behavioral principles for a named product
 metric, using rendered evidence when available and independently verifying each
 finding. It can apply approved fixes or iterate behind the project's lint and
@@ -177,8 +177,8 @@ URL, and waits for the next. It searches open and closed issues first and
 links the existing one instead of filing a duplicate, grounds the issue in
 permalinks to the code, and follows the repository's title convention and
 existing labels. It files issues only: no code edits, branches, commits, or
-pull requests. Inside Herdr it labels its tab `issues <project>`, as the
-manager labels its own `manager <project>`. Requires the `gh` CLI.
+pull requests. Inside Herdr it labels its workspace `issues`, as the manager
+labels its own `manager`. Requires the `gh` CLI.
 
 ## Install in detail
 
@@ -631,7 +631,7 @@ persistent console
 (`scripts/test-herdr-prompt-delivery.py`), the manager's worker watcher against a
 stub `herdr` (`scripts/test-manager-watcher.py`), the shared Herdr workspace-rename step
 against a stub `herdr` (`scripts/test-rename-herdr-workspace.sh`), the eval runner's
-offline transcript parsing and delegation traces (`scripts/test-run-evals.py`),
+offline transcript parsing, delegation traces and reports (`scripts/test-run-evals.py`),
 and eval cases with `run_evals.py --dry-run`.
 The command is local and manual: it starts no model runs, needs no credentials,
 and changes no installed plugins. It requires `bash`, Python 3.9+, and the usual

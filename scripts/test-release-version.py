@@ -37,10 +37,8 @@ class ReleaseVersionTests(unittest.TestCase):
             manifest = self.clone / rel
             manifest.parent.mkdir()
             manifest.write_text(json.dumps({'version': '2.5.1'}) + '\n')
-        helper = REPO / 'scripts/release-version.sh'
-        if helper.exists():
-            (self.clone / 'scripts').mkdir()
-            shutil.copy2(helper, self.clone / 'scripts/release-version.sh')
+        (self.clone / 'scripts').mkdir()
+        shutil.copy2(REPO / 'scripts/release-version.sh', self.clone / 'scripts/release-version.sh')
         self.git('add', '.')
         self.git('commit', '-m', 'baseline')
         self.git('push', 'origin', 'main')
@@ -82,7 +80,6 @@ class ReleaseVersionTests(unittest.TestCase):
             f"\nsys.exit(subprocess.run([{real_git!r}, *args]).returncode)\n")
         wrapper.chmod(0o755)
         self.env['PATH'] = str(stub_dir) + os.pathsep + self.env['PATH']
-        return real_git
 
     def test_lost_push_response_reuses_remote_release(self):
         real_git = shutil.which('git')

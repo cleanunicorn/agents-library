@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise run_evals.py's transcript parsing offline, on synthetic transcripts.
+"""Exercise run_evals.py's transcript parsing and reports offline, on synthetic data.
 
 The eval runner reads `claude -p --output-format stream-json` output, one JSON
 event per line. These tests hold the parsing contract without Claude,
@@ -320,6 +320,85 @@ class RunCaseTests(unittest.TestCase):
             [trial] = runner.run_case(args, Path(tmp), self.SUITE, self.CASE, [], True)
         run.assert_not_called()
         self.assertEqual(trial, {"workspace": tmp, "built": True})
+
+
+class ReportTests(unittest.TestCase):
+    """What a run prints and writes, with the agent trials replaced by canned ones."""
+
+    SUITE = {"skill": "plan", "cases": [{"id": "pl-h1", "should_trigger": True},
+                                        {"id": "pl-h2", "should_trigger": True},
+                                        {"id": "pl-n1", "should_trigger": False}]}
+    PASS = {"passed": True, "trigger_ok": True, "skills_used": ["plan"], "failures": []}
+    # Triggered but failed, so a total that counted triggers would show.
+    FAIL = {"passed": False, "trigger_ok": True, "skills_used": [], "failures": ["file_exists: out.txt"]}
+
+    def run_main(self, trials, *argv):
+        """Run main() with `trials(case id, skill loaded?)` as every case's result."""
+        def run_case(args, tmp_root, suite, case, loaded_skills, isolate_settings):
+            return trials(case["id"], "plan" in loaded_skills)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.multiple(runner, run_case=run_case, RESULTS_DIR=Path(tmp) / "results",
+                                    all_skills=lambda: ["plan", "ship"], load_suite=lambda skill: self.SUITE,
+                                    validate_suite=lambda skill, suite: [], claude_supports=lambda flag: True), \
+                mock.patch.object(runner.tempfile, "mkdtemp", return_value=f"{tmp}/workspaces"), \
+                mock.patch.object(runner.sys, "argv", ["run_evals.py", "--skill", "plan", *argv]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            runner.main()
+            reports = [json.loads(path.read_text()) for path in (Path(tmp) / "results").glob("*.json")]
+        lines = [line for line in out.getvalue().splitlines()
+                 if line and not line.startswith(("workspaces under: ", "results written to "))]
+        return lines, reports
+
+    def test_suite_summary(self):
+        canned = {"pl-h1": [self.PASS, self.PASS], "pl-h2": [self.PASS, self.FAIL], "pl-n1": [self.FAIL, self.FAIL]}
+        lines, [report] = self.run_main(lambda case, loaded: canned[case])
+        self.assertEqual(lines, [
+            "== plan ==",
+            "  pl-h1      pass 2/2  trigger-ok 2/2  skills-used: plan",
+            "  pl-h2      pass 1/2  trigger-ok 2/2  skills-used: plan  <-- FLAKY",
+            "             ! file_exists: out.txt",
+            "  pl-n1      pass 0/2  trigger-ok 2/2  <-- FAIL",
+            "             ! file_exists: out.txt",
+            "             ! file_exists: out.txt",
+            "  -- plan: 3/6 trials passed (50%)"])
+        self.assertEqual(report["skills"], {"plan": canned})
+
+    def test_ablation_compares_happy_paths_with_and_without_the_skill(self):
+        for without, verdict in ((self.FAIL, "with 2/2 vs without 0/2 -> keep — skill still earns its pass rate"),
+                                 (self.PASS, "with 2/2 vs without 2/2 -> "
+                                             "RETIREMENT CANDIDATE — passes without the skill")):
+            with self.subTest(verdict=verdict):
+                lines, [report] = self.run_main(lambda case, loaded: [self.PASS if loaded else without], "--ablation")
+                self.assertEqual([line for line in lines if line.startswith("==")],
+                                 ["== plan [with] ==", "== plan [without] =="])
+                self.assertEqual(lines[-1], f"  == ablation plan: {verdict}")
+                self.assertEqual(report["skills"]["plan"],
+                                 {"with": {"pl-h1": [self.PASS], "pl-h2": [self.PASS]},
+                                  "without": {"pl-h1": [without], "pl-h2": [without]}})
+
+    def test_ablation_of_an_unknown_case_is_kept_not_retired(self):
+        lines, _ = self.run_main(lambda case, loaded: [self.PASS], "--ablation", "--case", "nope")
+        self.assertEqual(lines[-1], "  == ablation plan: with 0/0 vs without 0/0 -> keep — skill still earns its pass rate")
+
+    def test_build_only_ablation_builds_both_arms_and_reports_nothing(self):
+        built = {"workspace": "/tmp/ws", "built": True}
+        lines, reports = self.run_main(lambda case, loaded: [built], "--ablation", "--build-only")
+        self.assertEqual(lines, ["== plan [with] ==", "== plan [without] =="])
+        self.assertEqual(reports, [])
+
+    def test_a_broken_assertion_fails_the_trial_and_the_rest_still_run(self):
+        case = {"id": "pl-x", "prompt": "p", "should_trigger": False, "assertions": [
+            {"type": "output_regex", "pattern": "("}, {"type": "output_regex", "pattern": "absent"}]}
+        args = mock.Mock(trials=1, build_only=False, model=None, timeout=None, keep_workspaces=False, trace=False)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(runner, "build_workspace", return_value=Path(tmp) / "ws"), \
+                mock.patch.object(runner.subprocess, "run", side_effect=[completed(TRANSCRIPTS["empty_result"])]):
+            [trial] = runner.run_case(args, Path(tmp), self.SUITE, case, [], True)
+        self.assertFalse(trial["passed"])
+        broken, absent = trial["failures"]
+        self.assertTrue(broken.startswith("assertion-error output_regex: "), broken)
+        self.assertEqual(absent, "output_regex: absent")
 
 
 if __name__ == "__main__":

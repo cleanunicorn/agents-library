@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -95,12 +96,12 @@ class Item:
         return self.name + ".md" if self.kind == "agent" else self.name
 
 
-def discover_items(repo: Path = REPO) -> List[Item]:
-    agents = [Item("agent", p.stem, p) for p in sorted((repo / "agents").glob("*.md"))]
+def discover_items() -> List[Item]:
+    agents = [Item("agent", p.stem, p) for p in sorted((REPO / "agents").glob("*.md"))]
     skills = [Item("skill", p.parent.name, p.parent)
-              for p in sorted((repo / "skills").glob("*/SKILL.md"))]
+              for p in sorted((REPO / "skills").glob("*/SKILL.md"))]
     if not agents or not skills:
-        raise Fatal(f"agents/ or skills/ not found at {repo}; run the installer from a complete clone")
+        raise Fatal(f"agents/ or skills/ not found at {REPO}; run the installer from a complete clone")
     return agents + skills
 
 
@@ -442,52 +443,43 @@ def claude_env() -> dict:
     return {"CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1", **os.environ}
 
 
-def claude_installed(cwd: Path, scope: str) -> bool:
-    listing = run(["claude", "plugin", "list", "--json"], cwd)
+def plugin_entries(command: List[str], cwd: Path, key: Optional[str] = None) -> List[dict]:
+    """The plugins a host CLI lists as JSON, under `key` when it wraps them in
+    an object. The listing is another program's output: a failure or any other
+    shape means "nothing installed"."""
+    listing = run(command, cwd)
     try:
         entries = json.loads(listing.stdout) if listing.returncode == 0 else []
     except ValueError:
-        return False
-    # The listing is another program's output; treat any other shape as "not installed".
+        return []
+    if key:
+        entries = entries.get(key) if isinstance(entries, dict) else []
     if not isinstance(entries, list):
-        return False
-    for entry in entries:
-        if not isinstance(entry, dict) or entry.get("id") != f"{PLUGIN}@{PLUGIN}" or entry.get("scope") != scope:
-            continue
-        if scope == "user" or Path(entry.get("projectPath", "")) == cwd:
-            return True
-    return False
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def claude_installed(cwd: Path, scope: str) -> bool:
+    return any(entry.get("id") == f"{PLUGIN}@{PLUGIN}" and entry.get("scope") == scope
+               and (scope == "user" or Path(entry.get("projectPath", "")) == cwd)
+               for entry in plugin_entries(["claude", "plugin", "list", "--json"], cwd))
 
 
 def codex_installed(cwd: Path) -> bool:
-    listing = run(["codex", "plugin", "list", "-m", PLUGIN, "--json"], cwd)
-    try:
-        installed = json.loads(listing.stdout).get("installed", []) if listing.returncode == 0 else []
-    except (ValueError, AttributeError):
-        return False
-    if not isinstance(installed, list):
-        return False
-    return any(isinstance(entry, dict) and entry.get("pluginId") == f"{PLUGIN}@{PLUGIN}"
-               for entry in installed)
+    return any(entry.get("pluginId") == f"{PLUGIN}@{PLUGIN}"
+               for entry in plugin_entries(["codex", "plugin", "list", "-m", PLUGIN, "--json"], cwd, "installed"))
 
 
 def antigravity_installed(cwd: Path) -> bool:
-    listing = run(["agy", "plugin", "list", "--json"], cwd)
-    try:
-        entries = json.loads(listing.stdout) if listing.returncode == 0 else []
-    except ValueError:
-        return False
-    if not isinstance(entries, list):
-        return False
-    return any(isinstance(entry, dict) and entry.get("name") == PLUGIN
-               for entry in entries)
+    return any(entry.get("name") == PLUGIN
+               for entry in plugin_entries(["agy", "plugin", "list", "--json"], cwd))
 
 
 ANTIGRAVITY_PLUGIN_ENTRIES = (".antigravity-plugin", "agents", "skills")
 
 
 @contextlib.contextmanager
-def stage_antigravity_plugin(repo: Path = REPO):
+def stage_antigravity_plugin():
     """Stage only the Antigravity plugin payload in a clean temp directory.
 
     `agy plugin install <dir>` copies the entire directory and rejects any
@@ -497,12 +489,31 @@ def stage_antigravity_plugin(repo: Path = REPO):
         stage = Path(tmp) / PLUGIN
         stage.mkdir()
         for name in ANTIGRAVITY_PLUGIN_ENTRIES:
-            src = repo / name
-            if src.is_dir():
-                shutil.copytree(src, stage / name, symlinks=True)
-            elif src.exists():
-                shutil.copy2(src, stage / name)
+            if (REPO / name).is_dir():
+                shutil.copytree(REPO / name, stage / name, symlinks=True)
         yield stage
+
+
+def plugin_failure(commands: List[List[str]], status: str, cwd: Path, env: Optional[dict] = None) -> Optional[str]:
+    """Run a host's plugin commands in order; return why the install failed, or None."""
+    for command in commands:
+        result = run(command, cwd, env)
+        # An already-registered Codex marketplace fails `marketplace add`; the
+        # `plugin add` that follows is what decides the outcome. Updating has
+        # no such tolerance: a failed refresh leaves the old copy in place.
+        if result.returncode != 0 and (status == "UPDATED" or command is commands[-1]):
+            output = (result.stderr or result.stdout).strip()
+            return f"`{' '.join(command)}` exited {result.returncode}: {output}"
+    return None
+
+
+def antigravity_failure(status: str, cwd: Path) -> Optional[str]:
+    """Install the staged payload; return why it failed, or None."""
+    try:
+        with stage_antigravity_plugin() as staged:
+            return plugin_failure([["agy", "plugin", "install", str(staged)]], status, cwd)
+    except OSError as error:
+        return str(error)
 
 
 def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> None:
@@ -511,30 +522,13 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
     if shutil.which(HOSTS[host_key].binary) is None:
         ledger.report("FAILED", target, f"`{HOSTS[host_key].binary}` is not on PATH")
         return
+    if project and host_key != "claude":
+        name = "Codex" if host_key == "codex" else "Antigravity CLI"
+        ledger.report("SKIPPED", target, f"{name} has no project scope; run without --project to install it")
+        return
 
     # Installed plugins are refreshed rather than skipped: a plugin host keeps
     # serving its cached copy until told to update.
-    if host_key == "antigravity":
-        if project:
-            ledger.report("SKIPPED", target, "Antigravity CLI has no project scope; run without --project to install it")
-            return
-        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
-        if ledger.dry_run:
-            ledger.report(status, target)
-            return
-        try:
-            with stage_antigravity_plugin(REPO) as staged:
-                result = run(["agy", "plugin", "install", str(staged)], cwd)
-        except OSError as error:
-            ledger.report("FAILED", target, str(error))
-            return
-        if result.returncode != 0:
-            output = (result.stderr or result.stdout).strip()
-            ledger.report("FAILED", target, f"`agy plugin install {staged}` exited {result.returncode}: {output}")
-            return
-        ledger.report(status, target)
-        return
-
     if host_key == "claude":
         scope = "project" if project else "user"
         if claude_installed(cwd, scope):
@@ -545,10 +539,8 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["claude", "plugin", "install", PLUGIN, "--marketplace", MARKETPLACE_SOURCE,
                          "--scope", scope]]
-    else:
-        if project:
-            ledger.report("SKIPPED", target, "Codex has no project scope; run without --project to install it")
-            return
+        attempt = partial(plugin_failure, commands, status, cwd, claude_env())
+    elif host_key == "codex":
         if codex_installed(cwd):
             status = "UPDATED"
             commands = [["codex", "plugin", "marketplace", "upgrade", PLUGIN]]
@@ -556,21 +548,19 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["codex", "plugin", "marketplace", "add", MARKETPLACE_SOURCE],
                         ["codex", "plugin", "add", f"{PLUGIN}@{PLUGIN}"]]
+        attempt = partial(plugin_failure, commands, status, cwd)
+    else:
+        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
+        attempt = partial(antigravity_failure, status, cwd)
 
     if ledger.dry_run:
         ledger.report(status, target)
         return
-    env = claude_env() if host_key == "claude" else None
-    for command in commands:
-        result = run(command, cwd, env)
-        # An already-registered Codex marketplace fails `marketplace add`; the
-        # `plugin add` that follows is what decides the outcome. Updating has
-        # no such tolerance: a failed refresh leaves the old copy in place.
-        if result.returncode != 0 and (status == "UPDATED" or command is commands[-1]):
-            output = (result.stderr or result.stdout).strip()
-            ledger.report("FAILED", target, f"`{' '.join(command)}` exited {result.returncode}: {output}")
-            return
-    ledger.report(status, target)
+    failure = attempt()
+    if failure is None:
+        ledger.report(status, target)
+    else:
+        ledger.report("FAILED", target, failure)
 
 
 # --- entry point ------------------------------------------------------------

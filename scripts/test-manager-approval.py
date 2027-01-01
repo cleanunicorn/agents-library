@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from prose_contract import ProseTestCase, rule, section
+
 
 ROOT = Path(__file__).resolve().parent.parent
 MANAGER = ROOT / "skills" / "manager"
@@ -135,22 +137,6 @@ def relay_list(policy):
     return re.search(r"(?ms)^- \*\*Relay to the user only\*\*.*?(?=^\S)", policy).group(0)
 
 
-def rule(text, number):
-    """Return one numbered rule from SKILL.md's Rules list."""
-    found = re.search(rf"(?ms)^{number}\. .*?(?=^\d+\. |^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"SKILL.md has no rule {number}")
-    return found.group(0)
-
-
-def section(text, heading):
-    """Return one `## heading` section, up to the next one."""
-    found = re.search(rf"(?ms)^## {heading}\n.*?(?=^## |\Z)", text)
-    if not found:
-        raise AssertionError(f"no '## {heading}' section")
-    return found.group(0)
-
-
 def pre_grants(text):
     """Return herdr.md's § Pre-grants per kind, up to the next heading."""
     found = re.search(r"(?ms)^### Pre-grants per kind\n.*?(?=^#{2,3} |\Z)", text)
@@ -264,14 +250,8 @@ console.log(JSON.stringify(out));
 """
 
 
-class ManagerApprovalTests(unittest.TestCase):
-    def read(self, relative):
-        return (MANAGER / relative).read_text(encoding="utf-8")
-
-    def expect(self, label, text, pattern, why):
-        # Prose wraps anywhere; match the words, not the line breaks.
-        if not re.search(pattern, " ".join(text.split())):
-            self.fail(f"{label}: {why} — nothing matched {pattern!r}")
+class ManagerApprovalTests(ProseTestCase):
+    skill = MANAGER
 
     def test_old_relay_everything_rule_is_gone(self):
         for path in sorted(MANAGER.rglob("*.md")):
