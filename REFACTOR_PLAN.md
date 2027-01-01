@@ -21,7 +21,7 @@ failures. The repository has no build step, and its lint is `bash -n`, a JSON sy
 
 | Metric | Value |
 | --- | --- |
-| Code lines (`.py`, `.sh`, `.mjs`) | 8,036 (3,061 non-test, 4,893 in `scripts/test-*`, 82 in `test-commands.sh`) |
+| Code lines (`.py`, `.sh`, `.mjs`) | 8,036 (3,061 non-test, 4,893 in `scripts/test-*`, 82 in the shipped `test-commands.sh`) |
 | Third-party dependencies | 0 |
 
 Largest text files: `test-manager-watcher.py` 837, `manager/evals/cases.json` 814,
