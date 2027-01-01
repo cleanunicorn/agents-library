@@ -10,16 +10,18 @@ cd "$(dirname "$0")/.." || { echo "FATAL: cannot locate repo root" >&2; exit 1; 
 status=0
 host_status=0
 
+drift() {
+  echo "$1"
+  status=1
+  host_status=1
+}
+
 check_link() {
   local source="$1" link="$2"
   if [ ! -L "$link" ]; then
-    echo "MISSING: $link — expected a symlink to $source"
-    status=1
-    host_status=1
+    drift "MISSING: $link — expected a symlink to $source"
   elif [ ! "$link" -ef "$source" ]; then
-    echo "WRONG: $link — does not resolve to $source"
-    status=1
-    host_status=1
+    drift "WRONG: $link — does not resolve to $source"
   fi
 }
 
@@ -43,13 +45,13 @@ check_host() {
   for link in "$dir"/agents/*.md; do
     [ -L "$link" ] || continue
     name=$(basename "$link" .md)
-    [ -f "agents/${name}.md" ] || { echo "STALE: $link — no source agent agents/${name}.md"; status=1; host_status=1; }
+    [ -f "agents/${name}.md" ] || drift "STALE: $link — no source agent agents/${name}.md"
   done
 
   for link in "$dir"/skills/*; do
     [ -L "$link" ] || continue
     name=$(basename "$link")
-    [ -f "skills/${name}/SKILL.md" ] || { echo "STALE: $link — no source skill skills/${name}/SKILL.md"; status=1; host_status=1; }
+    [ -f "skills/${name}/SKILL.md" ] || drift "STALE: $link — no source skill skills/${name}/SKILL.md"
   done
 
   # A stray file or directory that is not a symlink is not installed by this
@@ -57,9 +59,7 @@ check_host() {
   for stray in "$dir"/agents/* "$dir"/skills/*; do
     [ -e "$stray" ] || [ -L "$stray" ] || continue
     [ -L "$stray" ] && continue
-    echo "STRAY: $stray — not a symlink; expected a symlink into agents/ or skills/"
-    status=1
-    host_status=1
+    drift "STRAY: $stray — not a symlink; expected a symlink into agents/ or skills/"
   done
 
   if [ "$host_status" -eq 0 ]; then
