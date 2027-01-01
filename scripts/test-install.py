@@ -526,7 +526,7 @@ class PluginHostTests(Sandbox):
 
     def test_unexpected_plugin_listings_mean_not_installed(self):
         for claude, codex, agy in (("{}", "[]", "{}"), ("[1]", '{"installed": [1]}', "[1]"),
-                                   ("[]", '{"installed": {}}', "null")):
+                                   ("[]", '{"installed": {}}', "null"), ("not json",) * 3):
             (self.stubs / "claude-list.json").write_text(claude)
             (self.stubs / "codex-list.json").write_text(codex)
             (self.stubs / "agy-list.json").write_text(agy)
@@ -534,6 +534,12 @@ class PluginHostTests(Sandbox):
             self.assertEqual(code, 0, (claude, codex, agy, stderr))
             self.assertEqual(out, ["INSTALLED claude/agents-library", "INSTALLED codex/agents-library",
                                    "INSTALLED antigravity/agents-library"])
+
+    def test_a_failed_plugin_listing_means_not_installed(self):
+        (self.stubs / "agy").write_text('#!/bin/sh\n[ "$2" = list ] || exit 0\n'
+                                        'echo \'[{"name": "agents-library"}]\'; exit 1\n')
+        code, out, _ = self.run_installer("--yes", "--hosts", "antigravity")
+        self.assertEqual((code, out), (0, ["INSTALLED antigravity/agents-library"]))
 
     def test_dry_run_runs_no_plugin_command(self):
         code, out, _ = self.run_installer("--yes", "--hosts", "claude,codex,antigravity", "--dry-run")

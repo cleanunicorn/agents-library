@@ -119,6 +119,18 @@ class ManagerConsoleTests(ProseTestCase):
         self.expect("SKILL.md rule 9", rule(self.read("SKILL.md"), 9), r"§ Output budget",
                     "the manager's own rule no longer bounds its commands")
 
+    def test_the_shared_helpers_reject_missing_prose(self):
+        # Every prose test relies on prose_contract.py; a helper that stopped
+        # failing would turn them all green at once.
+        text = "## Rules\n1. One\n   rule.\n"
+        self.expect("sample", text, r"One rule\.", "a wrapped line no longer matches")
+        with self.assertRaisesRegex(AssertionError, "sample: gone"):
+            self.expect("sample", text, r"Another rule", "gone")
+        with self.assertRaisesRegex(AssertionError, "no '## Board' section"):
+            section(text, "Board")
+        with self.assertRaisesRegex(AssertionError, "no rule 2"):
+            rule(text, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
