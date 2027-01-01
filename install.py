@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -506,6 +507,15 @@ def plugin_failure(commands: List[List[str]], status: str, cwd: Path, env: Optio
     return None
 
 
+def antigravity_failure(status: str, cwd: Path) -> Optional[str]:
+    """Install the staged payload; return why it failed, or None."""
+    try:
+        with stage_antigravity_plugin() as staged:
+            return plugin_failure([["agy", "plugin", "install", str(staged)]], status, cwd)
+    except OSError as error:
+        return str(error)
+
+
 def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> None:
     target = f"{host_key}/{PLUGIN}"
     cwd = project or Path.cwd()
@@ -529,6 +539,7 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["claude", "plugin", "install", PLUGIN, "--marketplace", MARKETPLACE_SOURCE,
                          "--scope", scope]]
+        attempt = partial(plugin_failure, commands, status, cwd, claude_env())
     elif host_key == "codex":
         if codex_installed(cwd):
             status = "UPDATED"
@@ -537,20 +548,15 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["codex", "plugin", "marketplace", "add", MARKETPLACE_SOURCE],
                         ["codex", "plugin", "add", f"{PLUGIN}@{PLUGIN}"]]
+        attempt = partial(plugin_failure, commands, status, cwd)
     else:
         status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
+        attempt = partial(antigravity_failure, status, cwd)
 
     if ledger.dry_run:
         ledger.report(status, target)
         return
-    if host_key == "antigravity":
-        try:
-            with stage_antigravity_plugin() as staged:
-                failure = plugin_failure([["agy", "plugin", "install", str(staged)]], status, cwd)
-        except OSError as error:
-            failure = str(error)
-    else:
-        failure = plugin_failure(commands, status, cwd, claude_env() if host_key == "claude" else None)
+    failure = attempt()
     if failure is None:
         ledger.report(status, target)
     else:

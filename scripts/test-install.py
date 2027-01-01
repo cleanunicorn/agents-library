@@ -602,15 +602,33 @@ class PluginHostTests(Sandbox):
         code, out, _ = self.run_installer("--yes", "--hosts", "codex")
         self.assertEqual((code, out), (3, ["FAILED codex/agents-library"]))
 
-    def test_failed_antigravity_staging_is_reported(self):
-        ledger = installer.Ledger(dry_run=False)
+    def install_antigravity(self, patch, dry_run=False):
+        """Run install_plugin in this process under `patch`; return its status, stdout and stderr."""
+        ledger = installer.Ledger(dry_run=dry_run)
         with mock.patch.dict(os.environ, {"PATH": f"{self.stubs}:/usr/bin:/bin", "STUB_DIR": str(self.stubs)}), \
-                mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full")), \
-                contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch, contextlib.redirect_stdout(io.StringIO()) as out, \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             installer.install_plugin("antigravity", None, ledger)
-        self.assertEqual((ledger.status, out.getvalue()), (3, "FAILED antigravity/agents-library\n"))
-        self.assertIn("install: antigravity/agents-library: disk full\n", err.getvalue())
+        return ledger.status, out.getvalue(), err.getvalue()
+
+    def test_failed_antigravity_staging_is_reported_and_a_dry_run_stages_nothing(self):
+        full_disk = mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full"))
+        status, out, err = self.install_antigravity(full_disk)
+        self.assertEqual((status, out), (3, "FAILED antigravity/agents-library\n"))
+        self.assertIn("install: antigravity/agents-library: disk full\n", err)
+        status, out, _ = self.install_antigravity(full_disk, dry_run=True)
+        self.assertEqual((status, out), (0, "INSTALLED antigravity/agents-library\n"))
+
+    def test_antigravity_staging_keeps_symlinks(self):
+        clone = self.root / "clone"
+        (clone / "agents").mkdir(parents=True)
+        (clone / "agents" / "architect.md").write_text("agent\n")
+        (clone / "agents" / "alias.md").symlink_to("architect.md")
+        (self.stubs / "agy").write_text('#!/bin/sh\ncase "$*" in "plugin list"*) echo "[]"; exit 0 ;; esac\n'
+                                        'readlink "$3/agents/alias.md" > "$STUB_DIR/staged-link.txt"\n')
+        status, out, err = self.install_antigravity(mock.patch.object(installer, "REPO", clone))
+        self.assertEqual((status, out), (0, "INSTALLED antigravity/agents-library\n"), err)
+        self.assertEqual((self.stubs / "staged-link.txt").read_text(), "architect.md\n")
 
     def test_hosts_without_project_scope_are_skipped_before_any_command(self):
         code, out, stderr = self.run_installer("--yes", "--project", "--hosts", "codex,antigravity")

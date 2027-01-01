@@ -4,20 +4,20 @@ Baseline: `dfb8e06` (v3.1.1). The plan, the map of the repository and the items 
 alone are in `REFACTOR_PLAN.md`.
 
 The codebase was already lean: no dependencies, no orphaned files and no commented-out code. The
-refactor removes 56 lines net. Another 142 lines of new tests pin behavior that nothing covered,
+refactor removes 50 lines net. Another 160 lines of new tests pin behavior that nothing covered,
 so the total line count goes up.
 
 ## 1. Metrics
 
 | Metric | Before | After |
 | --- | --- | --- |
-| Non-test code lines | 3,143 | 3,130 |
+| Non-test code lines | 3,143 | 3,136 |
 | Test code lines, without the new pinning tests | 4,893 | 4,850 |
-| Test code lines, all | 4,893 | 4,992 |
-| Python tests / shell assertions | 262 / 118 | 273 / 118 |
+| Test code lines, all | 4,893 | 5,010 |
+| Python tests / shell assertions | 262 / 118 | 274 / 118 |
 | Third-party dependencies | 0 | 0 |
-| `install.py` | 662 lines | 646 lines |
-| `install_plugin` (lines / branches) | 66 / 23 | 49 / 18 |
+| `install.py` | 662 lines | 652 lines |
+| `install_plugin` (lines / branches) | 66 / 23 | 45 / 14 |
 | `run_evals.py` | 549 lines | 552 lines |
 | `run_evals.py` `main` (lines / branches) | 97 / 28 | 82 / 21 |
 
@@ -65,7 +65,7 @@ No skill, agent, template, manifest, workflow, mirror or shipped skill script ch
 | --- | --- | --- |
 | `bash scripts/check.sh` | exit 0 | exit 0 |
 | Lint in that gate (`bash -n`, JSON syntax, unused imports) | pass | pass |
-| Python tests | 262 pass | 273 pass |
+| Python tests | 262 pass | 274 pass |
 | Shell assertions | 118 pass | 118 pass |
 | Build, type check | none in this repository | none |
 
