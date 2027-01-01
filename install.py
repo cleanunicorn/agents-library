@@ -442,45 +442,34 @@ def claude_env() -> dict:
     return {"CLAUDE_CODE_PLUGIN_PREFER_HTTPS": "1", **os.environ}
 
 
-def claude_installed(cwd: Path, scope: str) -> bool:
-    listing = run(["claude", "plugin", "list", "--json"], cwd)
+def plugin_entries(command: List[str], cwd: Path, key: Optional[str] = None) -> List[dict]:
+    """The plugins a host CLI lists as JSON, under `key` when it wraps them in
+    an object. The listing is another program's output: a failure or any other
+    shape means "nothing installed"."""
+    listing = run(command, cwd)
     try:
         entries = json.loads(listing.stdout) if listing.returncode == 0 else []
     except ValueError:
-        return False
-    # The listing is another program's output; treat any other shape as "not installed".
-    if not isinstance(entries, list):
-        return False
-    for entry in entries:
-        if not isinstance(entry, dict) or entry.get("id") != f"{PLUGIN}@{PLUGIN}" or entry.get("scope") != scope:
-            continue
-        if scope == "user" or Path(entry.get("projectPath", "")) == cwd:
-            return True
-    return False
+        return []
+    if key:
+        entries = entries.get(key) if isinstance(entries, dict) else []
+    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+
+
+def claude_installed(cwd: Path, scope: str) -> bool:
+    return any(entry.get("id") == f"{PLUGIN}@{PLUGIN}" and entry.get("scope") == scope
+               and (scope == "user" or Path(entry.get("projectPath", "")) == cwd)
+               for entry in plugin_entries(["claude", "plugin", "list", "--json"], cwd))
 
 
 def codex_installed(cwd: Path) -> bool:
-    listing = run(["codex", "plugin", "list", "-m", PLUGIN, "--json"], cwd)
-    try:
-        installed = json.loads(listing.stdout).get("installed", []) if listing.returncode == 0 else []
-    except (ValueError, AttributeError):
-        return False
-    if not isinstance(installed, list):
-        return False
-    return any(isinstance(entry, dict) and entry.get("pluginId") == f"{PLUGIN}@{PLUGIN}"
-               for entry in installed)
+    return any(entry.get("pluginId") == f"{PLUGIN}@{PLUGIN}"
+               for entry in plugin_entries(["codex", "plugin", "list", "-m", PLUGIN, "--json"], cwd, "installed"))
 
 
 def antigravity_installed(cwd: Path) -> bool:
-    listing = run(["agy", "plugin", "list", "--json"], cwd)
-    try:
-        entries = json.loads(listing.stdout) if listing.returncode == 0 else []
-    except ValueError:
-        return False
-    if not isinstance(entries, list):
-        return False
-    return any(isinstance(entry, dict) and entry.get("name") == PLUGIN
-               for entry in entries)
+    return any(entry.get("name") == PLUGIN
+               for entry in plugin_entries(["agy", "plugin", "list", "--json"], cwd))
 
 
 ANTIGRAVITY_PLUGIN_ENTRIES = (".antigravity-plugin", "agents", "skills")
