@@ -453,7 +453,9 @@ def plugin_entries(command: List[str], cwd: Path, key: Optional[str] = None) -> 
         return []
     if key:
         entries = entries.get(key) if isinstance(entries, dict) else []
-    return [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, dict)]
 
 
 def claude_installed(cwd: Path, scope: str) -> bool:

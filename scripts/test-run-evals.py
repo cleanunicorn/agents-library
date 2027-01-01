@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise run_evals.py's transcript parsing offline, on synthetic transcripts.
+"""Exercise run_evals.py's transcript parsing and reports offline, on synthetic data.
 
 The eval runner reads `claude -p --output-format stream-json` output, one JSON
 event per line. These tests hold the parsing contract without Claude,
@@ -329,7 +329,8 @@ class ReportTests(unittest.TestCase):
                                         {"id": "pl-h2", "should_trigger": True},
                                         {"id": "pl-n1", "should_trigger": False}]}
     PASS = {"passed": True, "trigger_ok": True, "skills_used": ["plan"], "failures": []}
-    FAIL = {"passed": False, "trigger_ok": False, "skills_used": [], "failures": ["file_exists: out.txt"]}
+    # Triggered but failed, so a total that counted triggers would show.
+    FAIL = {"passed": False, "trigger_ok": True, "skills_used": [], "failures": ["file_exists: out.txt"]}
 
     def run_main(self, trials, *argv):
         """Run main() with `trials(case id, skill loaded?)` as every case's result."""
@@ -340,6 +341,7 @@ class ReportTests(unittest.TestCase):
                 mock.patch.multiple(runner, run_case=run_case, RESULTS_DIR=Path(tmp) / "results",
                                     all_skills=lambda: ["plan", "ship"], load_suite=lambda skill: self.SUITE,
                                     validate_suite=lambda skill, suite: [], claude_supports=lambda flag: True), \
+                mock.patch.object(runner.tempfile, "mkdtemp", return_value=f"{tmp}/workspaces"), \
                 mock.patch.object(runner.sys, "argv", ["run_evals.py", "--skill", "plan", *argv]), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             runner.main()
@@ -354,9 +356,9 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(lines, [
             "== plan ==",
             "  pl-h1      pass 2/2  trigger-ok 2/2  skills-used: plan",
-            "  pl-h2      pass 1/2  trigger-ok 1/2  skills-used: plan  <-- FLAKY",
+            "  pl-h2      pass 1/2  trigger-ok 2/2  skills-used: plan  <-- FLAKY",
             "             ! file_exists: out.txt",
-            "  pl-n1      pass 0/2  trigger-ok 0/2  <-- FAIL",
+            "  pl-n1      pass 0/2  trigger-ok 2/2  <-- FAIL",
             "             ! file_exists: out.txt",
             "             ! file_exists: out.txt",
             "  -- plan: 3/6 trials passed (50%)"])

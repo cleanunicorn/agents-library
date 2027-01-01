@@ -575,6 +575,26 @@ class PluginHostTests(Sandbox):
                     self.assertEqual((code, out), (3, [f"FAILED {host}/agents-library"]))
                     self.assertRegex(stderr, rf"(?m)^install: {host}/agents-library: `{command}` exited 7: why$")
 
+    def test_claude_is_updated_only_where_this_scope_has_it(self):
+        entry = {"id": "agents-library@agents-library", "scope": "project"}
+        cases = [([], {**entry, "projectPath": str(self.project)}, "INSTALLED"),
+                 (["--project"], {**entry, "scope": "user"}, "INSTALLED"),
+                 (["--project"], {**entry, "projectPath": "/another/project"}, "INSTALLED"),
+                 (["--project"], {**entry, "projectPath": str(self.project.resolve())}, "UPDATED")]
+        for args, listed, status in cases:
+            with self.subTest(args=args, listed=listed):
+                (self.stubs / "claude-list.json").write_text(json.dumps([listed]))
+                code, out, _ = self.run_installer("--yes", "--hosts", "claude", *args)
+                self.assertEqual((code, out), (0, [f"{status} claude/agents-library"]))
+
+    def test_failed_marketplace_refresh_stops_a_claude_update(self):
+        (self.stubs / "claude-list.json").write_text(
+            '[{"id": "agents-library@agents-library", "scope": "user"}]')
+        (self.stubs / "claude-exit-marketplace").write_text("1")
+        code, out, _ = self.run_installer("--yes", "--hosts", "claude")
+        self.assertEqual((code, out), (3, ["FAILED claude/agents-library"]))
+        self.assertFalse(any(call.startswith("claude plugin update") for call in self.calls()))
+
     def test_failed_codex_update_is_reported(self):
         (self.stubs / "codex-list.json").write_text(
             '{"installed": [{"pluginId": "agents-library@agents-library"}]}')

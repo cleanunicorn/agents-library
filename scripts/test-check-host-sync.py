@@ -117,6 +117,7 @@ class SyncTests(unittest.TestCase):
         self.agent.unlink()
         self.agent.write_text("agent\n")
         output = self.check(1, "MISSING:")
+        self.assertNotIn(f"{self.host}/ in sync", output)
         self.assertIn(f"{HOST_DIRS[1]}/ in sync (2 symlinks)", output)
 
 

@@ -18,7 +18,7 @@ runs. Run it by hand, scoped, when you change a skill or update the model.
 
 ```
 run_evals.py                      # the shared runner (stdlib Python 3)
-scripts/test-run-evals.py         # offline tests of its transcript parsing
+scripts/test-run-evals.py         # offline tests of its parsing and reports
 skills/<name>/evals/cases.json    # at least 5 positive and 5 negative cases per skill
 eval-results/                     # JSON results per run (gitignored)
 ```
@@ -92,8 +92,8 @@ python3 run_evals.py --skill plan --case pl-h1 --trials 1 --keep-workspaces
 python3 run_evals.py --skill manager --case mg-h3 --trials 1 --trace
 ```
 
-The transcript parser and the trace are tested offline, on synthetic
-transcripts, by `scripts/test-run-evals.py` in the local gate — no agent runs.
+The transcript parser, the trace and the printed report are tested offline, on
+synthetic data, by `scripts/test-run-evals.py` in the local gate — no agent runs.
 
 **Cost note:** for a normal sweep, multiply the case counts printed by
 `--dry-run` by `--trials` (default 3) to get the number of agent runs. Ablation

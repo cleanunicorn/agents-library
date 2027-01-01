@@ -631,7 +631,7 @@ persistent console
 (`scripts/test-herdr-prompt-delivery.py`), the manager's worker watcher against a
 stub `herdr` (`scripts/test-manager-watcher.py`), the shared Herdr workspace-rename step
 against a stub `herdr` (`scripts/test-rename-herdr-workspace.sh`), the eval runner's
-offline transcript parsing and delegation traces (`scripts/test-run-evals.py`),
+offline transcript parsing, delegation traces and reports (`scripts/test-run-evals.py`),
 and eval cases with `run_evals.py --dry-run`.
 The command is local and manual: it starts no model runs, needs no credentials,
 and changes no installed plugins. It requires `bash`, Python 3.9+, and the usual
