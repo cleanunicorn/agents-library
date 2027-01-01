@@ -413,6 +413,12 @@ def summarize_case(trials):
     return passes, trig, n, used
 
 
+def pass_counts(results):
+    """(passed, total) trials over a suite's {case id: trials}."""
+    trials = [t for ts in results.values() for t in ts]
+    return sum(1 for t in trials if t.get("passed")), len(trials)
+
+
 def run_suite(args, tmp_root, skill, suite, loaded_skills, isolate_settings, label=""):
     cases = suite["cases"]
     if args.case:
@@ -438,11 +444,24 @@ def run_suite(args, tmp_root, skill, suite, loaded_skills, isolate_settings, lab
             for f in t.get("failures", []):
                 print(f"             ! {f}")
     if not args.build_only and results:
-        total = sum(len(t) for t in results.values())
-        passed = sum(1 for ts in results.values() for t in ts if t.get("passed"))
+        passed, total = pass_counts(results)
         print(f"  -- {skill}{tag}: {passed}/{total} trials passed "
               f"({100 * passed // max(total, 1)}%)")
     return results
+
+
+def run_ablation(args, tmp_root, skill, suite, isolate_settings):
+    """Run a suite with and without its skill loaded, and compare pass rates."""
+    with_arm = run_suite(args, tmp_root, skill, suite, all_skills(), isolate_settings, label="with")
+    others = [s for s in all_skills() if s != skill]
+    without_arm = run_suite(args, tmp_root, skill, suite, others, isolate_settings, label="without")
+    if not args.build_only:
+        wp, wt = pass_counts(with_arm)
+        op, ot = pass_counts(without_arm)
+        verdict = ("RETIREMENT CANDIDATE — passes without the skill"
+                   if ot and op >= wp else "keep — skill still earns its pass rate")
+        print(f"  == ablation {skill}: with {wp}/{wt} vs without {op}/{ot} -> {verdict}")
+    return {"with": with_arm, "without": without_arm}
 
 
 def main():
@@ -512,22 +531,7 @@ def main():
 
     for s, suite in suites.items():
         if args.ablation:
-            with_arm = run_suite(args, tmp_root, s, suite, all_skills(),
-                                 isolate_settings, label="with")
-            without = [x for x in all_skills() if x != s]
-            without_arm = run_suite(args, tmp_root, s, suite, without,
-                                    isolate_settings, label="without")
-            report["skills"][s] = {"with": with_arm, "without": without_arm}
-            if not args.build_only:
-                def rate(res):
-                    total = sum(len(t) for t in res.values())
-                    ok = sum(1 for ts in res.values() for t in ts if t.get("passed"))
-                    return ok, total
-                wp, wt = rate(with_arm)
-                op, ot = rate(without_arm)
-                verdict = ("RETIREMENT CANDIDATE — passes without the skill"
-                           if ot and op >= wp else "keep — skill still earns its pass rate")
-                print(f"  == ablation {s}: with {wp}/{wt} vs without {op}/{ot} -> {verdict}")
+            report["skills"][s] = run_ablation(args, tmp_root, s, suite, isolate_settings)
         else:
             loaded = all_skills()
             if args.without_skill:
