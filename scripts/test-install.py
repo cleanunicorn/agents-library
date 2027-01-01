@@ -559,6 +559,48 @@ class PluginHostTests(Sandbox):
                                "LINKED opencode/architect"])
         self.assertIn("exited 1", stderr)
 
+    def failing_cli(self, name, script):
+        """Replace a host CLI with one that lists no plugin and fails at everything else."""
+        (self.stubs / name).write_text(f'#!/bin/sh\ncase "$*" in "plugin list"*) echo "[]"; exit 0 ;; esac\n{script}\n')
+
+    def test_failure_reason_names_the_command_and_quotes_its_output(self):
+        commands = {"claude": "claude plugin install agents-library --marketplace cleanunicorn/agents-library --scope user",
+                    "codex": "codex plugin add agents-library@agents-library",
+                    "antigravity": r"agy plugin install /\S+/agents-library"}
+        for script in ("echo noise; echo ' why ' >&2; exit 7", "echo ' why '; exit 7"):
+            for host, command in commands.items():
+                with self.subTest(host=host, script=script):
+                    self.failing_cli(installer.HOSTS[host].binary, script)
+                    code, out, stderr = self.run_installer("--yes", "--hosts", host)
+                    self.assertEqual((code, out), (3, [f"FAILED {host}/agents-library"]))
+                    self.assertRegex(stderr, rf"(?m)^install: {host}/agents-library: `{command}` exited 7: why$")
+
+    def test_failed_codex_update_is_reported(self):
+        (self.stubs / "codex-list.json").write_text(
+            '{"installed": [{"pluginId": "agents-library@agents-library"}]}')
+        (self.stubs / "codex-exit-marketplace").write_text("1")
+        code, out, _ = self.run_installer("--yes", "--hosts", "codex")
+        self.assertEqual((code, out), (3, ["FAILED codex/agents-library"]))
+
+    def test_failed_antigravity_staging_is_reported(self):
+        ledger = installer.Ledger(dry_run=False)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.stubs}:/usr/bin:/bin", "STUB_DIR": str(self.stubs)}), \
+                mock.patch.object(installer.shutil, "copytree", side_effect=OSError("disk full")), \
+                contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            installer.install_plugin("antigravity", None, ledger)
+        self.assertEqual((ledger.status, out.getvalue()), (3, "FAILED antigravity/agents-library\n"))
+        self.assertIn("install: antigravity/agents-library: disk full\n", err.getvalue())
+
+    def test_hosts_without_project_scope_are_skipped_before_any_command(self):
+        code, out, stderr = self.run_installer("--yes", "--project", "--hosts", "codex,antigravity")
+        self.assertEqual((code, out), (0, ["SKIPPED codex/agents-library", "SKIPPED antigravity/agents-library"]))
+        self.assertIn("install: codex/agents-library: Codex has no project scope; "
+                      "run without --project to install it\n", stderr)
+        self.assertIn("install: antigravity/agents-library: Antigravity CLI has no project scope; "
+                      "run without --project to install it\n", stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_saved_plugin_host_missing_from_path_is_failed(self):
         self.run_installer("--yes", "--hosts", "claude")
         (self.stubs / "claude").unlink()
