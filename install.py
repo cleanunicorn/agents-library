@@ -476,7 +476,7 @@ ANTIGRAVITY_PLUGIN_ENTRIES = (".antigravity-plugin", "agents", "skills")
 
 
 @contextlib.contextmanager
-def stage_antigravity_plugin(repo: Path = REPO):
+def stage_antigravity_plugin():
     """Stage only the Antigravity plugin payload in a clean temp directory.
 
     `agy plugin install <dir>` copies the entire directory and rejects any
@@ -486,12 +486,22 @@ def stage_antigravity_plugin(repo: Path = REPO):
         stage = Path(tmp) / PLUGIN
         stage.mkdir()
         for name in ANTIGRAVITY_PLUGIN_ENTRIES:
-            src = repo / name
-            if src.is_dir():
-                shutil.copytree(src, stage / name, symlinks=True)
-            elif src.exists():
-                shutil.copy2(src, stage / name)
+            if (REPO / name).is_dir():
+                shutil.copytree(REPO / name, stage / name, symlinks=True)
         yield stage
+
+
+def plugin_failure(commands: List[List[str]], status: str, cwd: Path, env: Optional[dict] = None) -> Optional[str]:
+    """Run a host's plugin commands in order; return why the install failed, or None."""
+    for command in commands:
+        result = run(command, cwd, env)
+        # An already-registered Codex marketplace fails `marketplace add`; the
+        # `plugin add` that follows is what decides the outcome. Updating has
+        # no such tolerance: a failed refresh leaves the old copy in place.
+        if result.returncode != 0 and (status == "UPDATED" or command is commands[-1]):
+            output = (result.stderr or result.stdout).strip()
+            return f"`{' '.join(command)}` exited {result.returncode}: {output}"
+    return None
 
 
 def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> None:
@@ -500,30 +510,13 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
     if shutil.which(HOSTS[host_key].binary) is None:
         ledger.report("FAILED", target, f"`{HOSTS[host_key].binary}` is not on PATH")
         return
+    if project and host_key != "claude":
+        name = "Codex" if host_key == "codex" else "Antigravity CLI"
+        ledger.report("SKIPPED", target, f"{name} has no project scope; run without --project to install it")
+        return
 
     # Installed plugins are refreshed rather than skipped: a plugin host keeps
     # serving its cached copy until told to update.
-    if host_key == "antigravity":
-        if project:
-            ledger.report("SKIPPED", target, "Antigravity CLI has no project scope; run without --project to install it")
-            return
-        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
-        if ledger.dry_run:
-            ledger.report(status, target)
-            return
-        try:
-            with stage_antigravity_plugin(REPO) as staged:
-                result = run(["agy", "plugin", "install", str(staged)], cwd)
-        except OSError as error:
-            ledger.report("FAILED", target, str(error))
-            return
-        if result.returncode != 0:
-            output = (result.stderr or result.stdout).strip()
-            ledger.report("FAILED", target, f"`agy plugin install {staged}` exited {result.returncode}: {output}")
-            return
-        ledger.report(status, target)
-        return
-
     if host_key == "claude":
         scope = "project" if project else "user"
         if claude_installed(cwd, scope):
@@ -534,10 +527,7 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["claude", "plugin", "install", PLUGIN, "--marketplace", MARKETPLACE_SOURCE,
                          "--scope", scope]]
-    else:
-        if project:
-            ledger.report("SKIPPED", target, "Codex has no project scope; run without --project to install it")
-            return
+    elif host_key == "codex":
         if codex_installed(cwd):
             status = "UPDATED"
             commands = [["codex", "plugin", "marketplace", "upgrade", PLUGIN]]
@@ -545,21 +535,24 @@ def install_plugin(host_key: str, project: Optional[Path], ledger: Ledger) -> No
             status = "INSTALLED"
             commands = [["codex", "plugin", "marketplace", "add", MARKETPLACE_SOURCE],
                         ["codex", "plugin", "add", f"{PLUGIN}@{PLUGIN}"]]
+    else:
+        status = "UPDATED" if antigravity_installed(cwd) else "INSTALLED"
 
     if ledger.dry_run:
         ledger.report(status, target)
         return
-    env = claude_env() if host_key == "claude" else None
-    for command in commands:
-        result = run(command, cwd, env)
-        # An already-registered Codex marketplace fails `marketplace add`; the
-        # `plugin add` that follows is what decides the outcome. Updating has
-        # no such tolerance: a failed refresh leaves the old copy in place.
-        if result.returncode != 0 and (status == "UPDATED" or command is commands[-1]):
-            output = (result.stderr or result.stdout).strip()
-            ledger.report("FAILED", target, f"`{' '.join(command)}` exited {result.returncode}: {output}")
-            return
-    ledger.report(status, target)
+    if host_key == "antigravity":
+        try:
+            with stage_antigravity_plugin() as staged:
+                failure = plugin_failure([["agy", "plugin", "install", str(staged)]], status, cwd)
+        except OSError as error:
+            failure = str(error)
+    else:
+        failure = plugin_failure(commands, status, cwd, claude_env() if host_key == "claude" else None)
+    if failure is None:
+        ledger.report(status, target)
+    else:
+        ledger.report("FAILED", target, failure)
 
 
 # --- entry point ------------------------------------------------------------
